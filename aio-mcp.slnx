@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="modules\Sdk\Source\AIO.Sdk.csproj" />
+  <Project Path="modules\Core\Source\AIO.Core.csproj" />
+</Solution>
