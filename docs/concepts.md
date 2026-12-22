@@ -80,7 +80,7 @@ permalink: /concepts/
       <strong>Plugin Guide →</strong>
       <span>Turn these concepts into your own plugin.</span>
     </a>
-    <a class="next-link" href="https://aio-mcp.github.io/aio-mcp/" target="_blank" rel="noopener">
+    <a class="next-link" href="https://aio-mcp.github.io/core" target="_blank" rel="noopener">
       <strong>API Reference →</strong>
       <span>Generated XML documentation is included in the packages.</span>
     </a>
