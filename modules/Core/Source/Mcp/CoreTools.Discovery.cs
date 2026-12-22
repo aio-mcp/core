@@ -34,9 +34,10 @@ namespace AIO.Core.Mcp
         /// <c>categories</c> array of compact category summaries.
         /// </returns>
         /// <remarks>
-        /// <c>limit</c> is clamped to 1..50 and defaults to 10; negative offsets are clamped to 0.
-        /// Score and match reasons are only included when a text query is supplied, because they are
-        /// meaningless for pure tag filtering.
+        /// At least one of <c>query</c> or <c>tags</c> is required; unfiltered catalogue listing is
+        /// rejected with <c>narrowing_required</c>. <c>limit</c> is clamped to 1..25 and defaults to 5;
+        /// negative offsets are clamped to 0. Score and match reasons are only included when a text query
+        /// is supplied, because they are meaningless for pure tag filtering.
         /// </remarks>
         /// <example>
         /// <code>
@@ -53,7 +54,11 @@ namespace AIO.Core.Mcp
             // Parse, normalize and clamp query inputs.
             var query = JsonUtil.GetString(args, "query");
             var tags = JsonUtil.GetStringArray(args, "tags");
-            var limit = Math.Clamp(JsonUtil.GetInt(args, "limit", 10), 1, 50);
+            RequireNarrowing(
+                !string.IsNullOrWhiteSpace(query) || tags.Count > 0,
+                "search_task_categories",
+                "query or tags");
+            var limit = Math.Clamp(JsonUtil.GetInt(args, "limit", 5), 1, 25);
             var offset = Math.Max(0, JsonUtil.GetInt(args, "offset", 0));
             var request = new CategoryQuery { Query = query, Tags = tags, Limit = limit, Offset = offset };
             var hits = _runtime.Registries.Categories.Search(request);
@@ -200,9 +205,10 @@ namespace AIO.Core.Mcp
         /// <c>capabilities</c> array of compact capability summaries.
         /// </returns>
         /// <remarks>
-        /// <c>limit</c> is clamped to 1..100 and defaults to 10. By default only permitted
-        /// capabilities are returned; setting <c>include_unavailable</c> includes blocked ones marked
-        /// <c>available: false</c> with their missing/undeclared permissions.
+        /// At least one narrowing filter is required; unfiltered catalogue listing is rejected with
+        /// <c>narrowing_required</c>. <c>limit</c> is clamped to 1..25 and defaults to 5. By default only
+        /// permitted capabilities are returned; setting <c>include_unavailable</c> includes blocked ones
+        /// marked <c>available: false</c> with their missing/undeclared permissions.
         /// </remarks>
         /// <exception cref="AioToolException">Thrown with <c>invalid_arguments</c> if a supplied argument has the wrong JSON type.</exception>
         /// <example>
@@ -227,9 +233,18 @@ namespace AIO.Core.Mcp
                 OutputType = JsonUtil.GetString(args, "output_type"),
                 PluginId = JsonUtil.GetString(args, "plugin_id"),
                 IncludeUnavailable = JsonUtil.GetBool(args, "include_unavailable", false),
-                Limit = Math.Clamp(JsonUtil.GetInt(args, "limit", 10), 1, 100),
+                Limit = Math.Clamp(JsonUtil.GetInt(args, "limit", 5), 1, 25),
                 Offset = Math.Max(0, JsonUtil.GetInt(args, "offset", 0))
             };
+            RequireNarrowing(
+                !string.IsNullOrWhiteSpace(request.Query) ||
+                request.Tags.Count > 0 ||
+                !string.IsNullOrWhiteSpace(request.Category) ||
+                !string.IsNullOrWhiteSpace(request.InputType) ||
+                !string.IsNullOrWhiteSpace(request.OutputType) ||
+                !string.IsNullOrWhiteSpace(request.PluginId),
+                "search_capabilities",
+                "query, tags, category, input_type, output_type or plugin_id");
             var hits = _runtime.Registries.Capabilities.Search(request);
             var total = _runtime.Registries.Capabilities.CountSearch(request);
             var capabilities = new JsonArray();
@@ -344,8 +359,9 @@ namespace AIO.Core.Mcp
         /// array of compact skill summaries.
         /// </returns>
         /// <remarks>
-        /// <c>limit</c> is clamped to 1..100 and defaults to 10. Relevance score and reasons are
-        /// attached only when a text query is present.
+        /// At least one narrowing filter is required; unfiltered catalogue listing is rejected with
+        /// <c>narrowing_required</c>. <c>limit</c> is clamped to 1..25 and defaults to 5. Relevance
+        /// score and reasons are attached only when a text query is present.
         /// </remarks>
         /// <example>
         /// <code>
@@ -366,9 +382,17 @@ namespace AIO.Core.Mcp
                 Capability = JsonUtil.GetString(args, "capability"),
                 FileType = JsonUtil.GetString(args, "file_type"),
                 Tag = JsonUtil.GetString(args, "tag"),
-                Limit = Math.Clamp(JsonUtil.GetInt(args, "limit", 10), 1, 100),
+                Limit = Math.Clamp(JsonUtil.GetInt(args, "limit", 5), 1, 25),
                 Offset = Math.Max(0, JsonUtil.GetInt(args, "offset", 0))
             };
+            RequireNarrowing(
+                !string.IsNullOrWhiteSpace(request.Query) ||
+                !string.IsNullOrWhiteSpace(request.Category) ||
+                !string.IsNullOrWhiteSpace(request.Capability) ||
+                !string.IsNullOrWhiteSpace(request.FileType) ||
+                !string.IsNullOrWhiteSpace(request.Tag),
+                "search_skills",
+                "query, category, capability, file_type or tag");
             var hits = _runtime.Registries.Skills.Search(request);
             var total = _runtime.Registries.Skills.CountSearch(request);
             var skills = new JsonArray();
@@ -526,61 +550,28 @@ namespace AIO.Core.Mcp
         /// Handles the <c>get_plugin_information</c> tool, returning detailed information for a
         /// single plugin or a summary list plus diagnostics for all discovered plugins.
         /// </summary>
-        /// <param name="args">
-        /// JSON arguments containing optional <c>plugin_id</c>. When omitted or blank, all plugins
-        /// are listed.
-        /// </param>
+        /// <param name="args">JSON arguments containing required <c>plugin_id</c>.</param>
         /// <param name="cancellationToken">Unused cancellation token, kept for uniform handler signature.</param>
-        /// <returns>
-        /// Either the full detail object for the requested plugin, or an object with <c>count</c>,
-        /// <c>plugins</c> summaries and <c>diagnostics</c>.
-        /// </returns>
+        /// <returns>The full detail object for the requested plugin.</returns>
         /// <remarks>
-        /// Diagnostics are included at both levels: a single plugin detail filters diagnostics to that
-        /// plugin, while the list response returns all diagnostics emitted during discovery.
+        /// A specific identifier is required so the model cannot dump the full plugin catalogue;
+        /// diagnostics in the result are filtered to the requested plugin.
         /// </remarks>
-        /// <exception cref="AioToolException">Thrown with <c>plugin_not_found</c> when a requested id is unknown.</exception>
+        /// <exception cref="AioToolException">
+        /// Thrown with <c>invalid_arguments</c> when the id is missing, or <c>plugin_not_found</c> when
+        /// the requested id is unknown.
+        /// </exception>
         /// <example>
         /// <code>
-        /// // Inspect one plugin:
         /// { "plugin_id": "plugin.csharp" }
-        ///
-        /// // List all plugins:
-        /// {}
         /// </code>
         /// </example>
         private Task<ToolCallOutcome> GetPluginInformationAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var pluginId = JsonUtil.GetString(args, "plugin_id");
-
-            // Single-plugin mode when a non-blank id is supplied.
-            if (!string.IsNullOrWhiteSpace(pluginId))
-            {
-                var plugin = _runtime.Plugins.Get(pluginId)
-                    ?? throw new AioToolException("plugin_not_found", $"Plugin '{pluginId}' is not installed or discovered.");
-                return Task.FromResult(ToolCallOutcome.Ok(BuildPluginInformation(plugin)));
-            }
-
-            // List mode: compact summaries for every discovered plugin.
-            var plugins = new JsonArray();
-            foreach (var plugin in _runtime.Plugins.Plugins)
-            {
-                plugins.Add(PluginSummary(plugin));
-            }
-
-            // Include all discovery/load diagnostics for troubleshooting.
-            var diagnostics = new JsonArray();
-            foreach (var diagnostic in _runtime.Plugins.Diagnostics)
-            {
-                diagnostics.Add(diagnostic.ToJson());
-            }
-
-            return Task.FromResult(ToolCallOutcome.Ok(new JsonObject
-            {
-                ["count"] = plugins.Count,
-                ["plugins"] = plugins,
-                ["diagnostics"] = diagnostics
-            }));
+            var pluginId = RequireString(args, "plugin_id");
+            var plugin = _runtime.Plugins.Get(pluginId)
+                ?? throw new AioToolException("plugin_not_found", $"Plugin '{pluginId}' is not installed or discovered.");
+            return Task.FromResult(ToolCallOutcome.Ok(BuildPluginInformation(plugin)));
         }
 
         /// <summary>
@@ -624,7 +615,9 @@ namespace AIO.Core.Mcp
         /// array of compact file type summaries.
         /// </returns>
         /// <remarks>
-        /// <c>limit</c> is clamped to 1..100 and defaults to 10; offsets below zero become zero.
+        /// At least one narrowing filter is required; unfiltered catalogue listing is rejected with
+        /// <c>narrowing_required</c>. <c>limit</c> is clamped to 1..25 and defaults to 5; offsets below
+        /// zero become zero.
         /// </remarks>
         /// <example>
         /// <code>
@@ -644,9 +637,16 @@ namespace AIO.Core.Mcp
                 Extension = JsonUtil.GetString(args, "extension"),
                 Category = JsonUtil.GetString(args, "category"),
                 PluginId = JsonUtil.GetString(args, "plugin_id"),
-                Limit = Math.Clamp(JsonUtil.GetInt(args, "limit", 10), 1, 100),
+                Limit = Math.Clamp(JsonUtil.GetInt(args, "limit", 5), 1, 25),
                 Offset = Math.Max(0, JsonUtil.GetInt(args, "offset", 0))
             };
+            RequireNarrowing(
+                !string.IsNullOrWhiteSpace(request.Query) ||
+                !string.IsNullOrWhiteSpace(request.Extension) ||
+                !string.IsNullOrWhiteSpace(request.Category) ||
+                !string.IsNullOrWhiteSpace(request.PluginId),
+                "search_file_types",
+                "query, extension, category or plugin_id");
             var hits = _runtime.Registries.FileTypes.Search(request);
             var total = _runtime.Registries.FileTypes.CountSearch(request);
             var types = new JsonArray();

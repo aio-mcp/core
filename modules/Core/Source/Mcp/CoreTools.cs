@@ -367,11 +367,11 @@ namespace AIO.Core.Mcp
             {
                 ["search_task_categories"] = new(
                     "Search Task Categories",
-                    "Find task categories relevant to an objective. Categories aggregate capabilities and skills contributed by multiple plugins. Start here for progressive discovery.",
+                    "Find task categories by narrowing with query or tags. At least one filter is required; unfiltered listing is rejected.",
                     Schema(
                         ("query", "string", "Natural-language description or keywords.", false),
                         ("tags", "array", "Filter to categories containing all supplied tags.", false),
-                        ("limit", "integer", "Maximum categories to return (default 10, max 50).", false),
+                        ("limit", "integer", "Maximum categories to return (default 5, max 25).", false),
                         ("offset", "integer", "Pagination offset.", false))),
                 ["get_task_category"] = new(
                     "Get Task Category",
@@ -379,7 +379,7 @@ namespace AIO.Core.Mcp
                     Schema(("category_id", "string", "Task category identifier.", true))),
                 ["search_capabilities"] = new(
                     "Search Capabilities",
-                    "Search executable capabilities by text, tags, category, input/output types or plugin. Returns compact summaries; use get_capability for full metadata and input schema.",
+                    "Search executable capabilities by query, tags, category, input/output types or plugin. At least one narrowing filter is required; unfiltered listing is rejected. Returns compact summaries; use get_capability for full metadata and input schema.",
                     Schema(
                         ("query", "string", "Keywords or description of the desired outcome.", false),
                         ("tags", "array", "Require all supplied tags.", false),
@@ -388,7 +388,7 @@ namespace AIO.Core.Mcp
                         ("output_type", "string", "Filter by produced output type.", false),
                         ("plugin_id", "string", "Filter by contributing plugin identifier.", false),
                         ("include_unavailable", "boolean", "Include capabilities blocked by permission policy (marked unavailable).", false),
-                        ("limit", "integer", "Maximum results (default 10, max 100).", false),
+                        ("limit", "integer", "Maximum results (default 5, max 25).", false),
                         ("offset", "integer", "Pagination offset.", false))),
                 ["get_capability"] = new(
                     "Get Capability",
@@ -396,14 +396,14 @@ namespace AIO.Core.Mcp
                     Schema(("capability_id", "string", "Capability identifier.", true))),
                 ["search_skills"] = new(
                     "Search Skills",
-                    "Search procedural knowledge (skills) relevant to a task, category, capability or file type.",
+                    "Search procedural knowledge (skills) by query, category, capability, file type or tag. At least one narrowing filter is required; unfiltered listing is rejected.",
                     Schema(
                         ("query", "string", "Keywords describing the task.", false),
                         ("category", "string", "Filter by task category identifier.", false),
                         ("capability", "string", "Filter by a capability the skill requires or recommends.", false),
                         ("file_type", "string", "Filter by supported file type identifier.", false),
                         ("tag", "string", "Free-text filter on skill metadata.", false),
-                        ("limit", "integer", "Maximum results (default 10, max 100).", false),
+                        ("limit", "integer", "Maximum results (default 5, max 25).", false),
                         ("offset", "integer", "Pagination offset.", false))),
                 ["load_skill"] = new(
                     "Load Skill",
@@ -415,21 +415,21 @@ namespace AIO.Core.Mcp
                     Schema(("skill_id", "string", "Skill identifier to unload.", true))),
                 ["get_plugin_information"] = new(
                     "Get Plugin Information",
-                    "Inspect one installed plugin (manifest, lifecycle state, permissions, diagnostic errors) or list all discovered plugins when plugin_id is omitted.",
-                    Schema(("plugin_id", "string", "Plugin identifier. Omit to list all plugins.", false))),
+                    "Inspect one plugin by identifier: manifest, lifecycle state, permissions, contributions and diagnostics. Listing all plugins is not supported.",
+                    Schema(("plugin_id", "string", "Plugin identifier.", true))),
                 ["get_project_context"] = new(
                     "Get Project Context",
                     "Get cached, incrementally updated project intelligence: structure, languages, frameworks, dependencies, build systems, tests, VCS and plugin context contributions.",
                     Schema(("refresh", "boolean", "Force a rescan and refresh plugin context providers.", false))),
                 ["search_file_types"] = new(
                     "Search File Types",
-                    "Search file types declared by plugins, including extensions, MIME types, operations and available handlers.",
+                    "Search file types declared by plugins by query, extension, category or plugin. At least one narrowing filter is required; unfiltered listing is rejected.",
                     Schema(
                         ("query", "string", "Keywords describing the format.", false),
                         ("extension", "string", "Filter by file extension such as .cs or json.", false),
                         ("category", "string", "Filter by task category identifier.", false),
                         ("plugin_id", "string", "Filter by contributing plugin identifier.", false),
-                        ("limit", "integer", "Maximum results (default 10, max 100).", false),
+                        ("limit", "integer", "Maximum results (default 5, max 25).", false),
                         ("offset", "integer", "Pagination offset.", false))),
                 ["detect_file_type"] = new(
                     "Detect File Type",

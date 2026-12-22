@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 using AIO.Core.Configuration;
 using AIO.Core.Mcp;
 using AIO.Core.Plugins;
+using AIO.Core.Project;
+using AIO.Core.Utilities;
 using AIO.Sdk;
 
 namespace AIO.Core
@@ -241,6 +243,8 @@ namespace AIO.Core
             var projectDirectory = Directory.GetCurrentDirectory();
             string? homeDirectory = null;
             var pluginPaths = new List<string>();
+            var filterTags = new List<string>();
+            var includeSchema = false;
             var positionals = new List<string>();
 
             if (!string.IsNullOrWhiteSpace(defaultPluginPath))
@@ -260,6 +264,12 @@ namespace AIO.Core
                         break;
                     case "--plugin":
                         pluginPaths.Add(RequireOptionValue(args, ref i, "--plugin"));
+                        break;
+                    case "--tag":
+                        filterTags.Add(RequireOptionValue(args, ref i, "--tag"));
+                        break;
+                    case "--full":
+                        includeSchema = true;
                         break;
                     case "--help":
                     case "-h":
@@ -291,8 +301,8 @@ namespace AIO.Core
             {
                 return command switch
                 {
-                    "list-actions" => ListActions(runtime),
-                    "list-capabilities" => ListCapabilities(runtime),
+                    "list-actions" => ListActions(runtime, filterTags, includeSchema),
+                    "list-capabilities" => ListCapabilities(runtime, filterTags, includeSchema),
                     "call-action" => await CallActionAsync(runtime, positionals),
                     "call-capability" => await CallCapabilityAsync(runtime, positionals),
                     _ => throw new ArgumentException(
@@ -306,16 +316,22 @@ namespace AIO.Core
         }
 
         /// <summary>
-        /// Prints plugin-contributed capabilities and actions (MCP tools), active plugins, and diagnostics as JSON.
+        /// Prints a compact JSON listing of plugin-contributed capabilities and actions (MCP tools).
         /// </summary>
         /// <param name="runtime">The initialized runtime whose plugin actions should be listed.</param>
+        /// <param name="filterTags">Optional tags; only capabilities matching all supplied tags are included.</param>
+        /// <param name="includeSchema">When <see langword="true"/>, includes full input schemas in the output.</param>
         /// <returns>Zero when the snapshot was written.</returns>
+        /// <remarks>
+        /// The listing is intentionally compact: descriptions are truncated and input schemas are omitted
+        /// unless <paramref name="includeSchema"/> is set. Use <c>--tag</c> to narrow the result set.
+        /// </remarks>
         /// <example>
         /// <code>
-        /// int exitCode = ListActions(runtime);
+        /// int exitCode = ListActions(runtime, ["file.parse"], includeSchema: false);
         /// </code>
         /// </example>
-        private static int ListActions(AioRuntime runtime)
+        private static int ListActions(AioRuntime runtime, IReadOnlyList<string> filterTags, bool includeSchema)
         {
             var plugins = new JsonArray();
             foreach (var plugin in runtime.Plugins.Plugins)
@@ -323,151 +339,165 @@ namespace AIO.Core
                 plugins.Add(new JsonObject
                 {
                     ["id"] = plugin.Manifest.Id,
-                    ["name"] = plugin.Manifest.DisplayName,
-                    ["version"] = plugin.Manifest.Version,
                     ["state"] = plugin.State.ToString().ToLowerInvariant(),
                     ["error"] = plugin.Error
                 });
-            }
-
-            var diagnostics = new JsonArray();
-            foreach (var diagnostic in runtime.Plugins.Diagnostics)
-            {
-                diagnostics.Add(diagnostic.ToJson());
             }
 
             var actions = new JsonArray();
 
             foreach (var capability in runtime.Registries.Capabilities.All())
             {
+                if (!MatchesTags(capability.Descriptor.Tags, filterTags))
+                {
+                    continue;
+                }
+
                 var availability = runtime.Registries.Capabilities.Evaluate(capability);
-                var tags = new JsonArray();
-                foreach (var tag in capability.Descriptor.Tags)
-                {
-                    tags.Add(tag);
-                }
-
-                var categories = new JsonArray();
-                foreach (var category in capability.Descriptor.Categories)
-                {
-                    categories.Add(category);
-                }
-
                 var item = new JsonObject
                 {
                     ["kind"] = "capability",
                     ["name"] = capability.Descriptor.Id,
                     ["title"] = capability.Descriptor.Name,
-                    ["description"] = capability.Descriptor.Description,
-                    ["tags"] = tags,
-                    ["categories"] = categories,
+                    ["description"] = TextSearch.Truncate(capability.Descriptor.Description, 160),
+                    ["tags"] = ProjectIntelligence.ToJsonArray(capability.Descriptor.Tags),
                     ["pluginId"] = capability.PluginId,
-                    ["available"] = availability.Allowed,
-                    ["inputSchema"] = capability.Descriptor.InputSchema?.DeepClone()
+                    ["available"] = availability.Allowed
                 };
 
-                if (!availability.Allowed)
+                if (includeSchema)
                 {
-                    var reasons = new JsonArray();
-                    foreach (var reason in availability.Reasons)
-                    {
-                        reasons.Add(reason);
-                    }
-
-                    item["reasons"] = reasons;
+                    item["inputSchema"] = capability.Descriptor.InputSchema?.DeepClone();
                 }
 
                 actions.Add(item);
             }
 
-            foreach (var tool in runtime.Registries.Tools.All())
+            if (filterTags.Count == 0)
             {
-                var availability = runtime.Registries.Tools.Evaluate(tool);
-                var item = new JsonObject
+                foreach (var tool in runtime.Registries.Tools.All())
                 {
-                    ["kind"] = "tool",
-                    ["name"] = tool.Descriptor.Name,
-                    ["title"] = tool.Descriptor.Title,
-                    ["description"] = tool.Descriptor.Description,
-                    ["tags"] = new JsonArray(),
-                    ["pluginId"] = tool.PluginId,
-                    ["available"] = availability.Allowed,
-                    ["inputSchema"] = tool.Descriptor.InputSchema?.DeepClone()
-                };
-
-                if (!availability.Allowed)
-                {
-                    var reasons = new JsonArray();
-                    foreach (var reason in availability.Reasons)
+                    var availability = runtime.Registries.Tools.Evaluate(tool);
+                    var item = new JsonObject
                     {
-                        reasons.Add(reason);
+                        ["kind"] = "tool",
+                        ["name"] = tool.Descriptor.Name,
+                        ["title"] = tool.Descriptor.Title,
+                        ["description"] = TextSearch.Truncate(tool.Descriptor.Description, 160),
+                        ["pluginId"] = tool.PluginId,
+                        ["available"] = availability.Allowed
+                    };
+
+                    if (includeSchema)
+                    {
+                        item["inputSchema"] = tool.Descriptor.InputSchema?.DeepClone();
                     }
 
-                    item["reasons"] = reasons;
+                    actions.Add(item);
                 }
-
-                actions.Add(item);
             }
 
             var output = new JsonObject
             {
                 ["project"] = runtime.Project.RootPath,
+                ["count"] = actions.Count,
                 ["actions"] = actions,
-                ["plugins"] = plugins,
-                ["diagnostics"] = diagnostics
+                ["plugins"] = plugins
+            };
+
+            if (runtime.Plugins.Diagnostics.Count > 0)
+            {
+                var diagnostics = new JsonArray();
+                foreach (var diagnostic in runtime.Plugins.Diagnostics)
+                {
+                    diagnostics.Add(diagnostic.ToJson());
+                }
+
+                output["diagnostics"] = diagnostics;
+            }
+
+            Console.WriteLine(output.ToJsonString(AioJson.IndentedOptions));
+            return 0;
+        }
+
+        /// <summary>
+        /// Prints a compact JSON listing of plugin-contributed capabilities and their availability.
+        /// </summary>
+        /// <param name="runtime">The initialized runtime whose capabilities should be listed.</param>
+        /// <param name="filterTags">Optional tags; only capabilities matching all supplied tags are included.</param>
+        /// <param name="includeSchema">When <see langword="true"/>, includes full input schemas in the output.</param>
+        /// <returns>Zero when the snapshot was written.</returns>
+        /// <example>
+        /// <code>
+        /// int exitCode = ListCapabilities(runtime, ["file.read"], includeSchema: false);
+        /// </code>
+        /// </example>
+        private static int ListCapabilities(AioRuntime runtime, IReadOnlyList<string> filterTags, bool includeSchema)
+        {
+            var capabilities = new JsonArray();
+            foreach (var capability in runtime.Registries.Capabilities.All())
+            {
+                if (!MatchesTags(capability.Descriptor.Tags, filterTags))
+                {
+                    continue;
+                }
+
+                var availability = runtime.Registries.Capabilities.Evaluate(capability);
+                var item = new JsonObject
+                {
+                    ["id"] = capability.Descriptor.Id,
+                    ["name"] = capability.Descriptor.Name,
+                    ["description"] = TextSearch.Truncate(capability.Descriptor.Description, 160),
+                    ["tags"] = ProjectIntelligence.ToJsonArray(capability.Descriptor.Tags),
+                    ["pluginId"] = capability.PluginId,
+                    ["available"] = availability.Allowed
+                };
+
+                if (includeSchema)
+                {
+                    item["inputSchema"] = capability.Descriptor.InputSchema?.DeepClone();
+                }
+
+                capabilities.Add(item);
+            }
+
+            var output = new JsonObject
+            {
+                ["project"] = runtime.Project.RootPath,
+                ["count"] = capabilities.Count,
+                ["capabilities"] = capabilities
             };
             Console.WriteLine(output.ToJsonString(AioJson.IndentedOptions));
             return 0;
         }
 
         /// <summary>
-        /// Prints plugin-contributed capabilities and their availability as JSON.
+        /// Determines whether a contribution's tags satisfy every requested filter tag.
         /// </summary>
-        /// <param name="runtime">The initialized runtime whose capabilities should be listed.</param>
-        /// <returns>Zero when the snapshot was written.</returns>
+        /// <param name="availableTags">The tags advertised by the contribution.</param>
+        /// <param name="filterTags">The requested tag filter; empty accepts everything.</param>
+        /// <returns><see langword="true"/> when every requested tag is present.</returns>
         /// <example>
         /// <code>
-        /// int exitCode = ListCapabilities(runtime);
+        /// bool matches = MatchesTags(["file.read", "file.parse"], ["file.parse"]);
         /// </code>
         /// </example>
-        private static int ListCapabilities(AioRuntime runtime)
+        private static bool MatchesTags(IReadOnlyList<string> availableTags, IReadOnlyList<string> filterTags)
         {
-            var capabilities = new JsonArray();
-            foreach (var capability in runtime.Registries.Capabilities.All())
+            if (filterTags.Count == 0)
             {
-                var availability = runtime.Registries.Capabilities.Evaluate(capability);
-                var tags = new JsonArray();
-                foreach (var tag in capability.Descriptor.Tags)
-                {
-                    tags.Add(tag);
-                }
-
-                var categories = new JsonArray();
-                foreach (var category in capability.Descriptor.Categories)
-                {
-                    categories.Add(category);
-                }
-
-                capabilities.Add(new JsonObject
-                {
-                    ["id"] = capability.Descriptor.Id,
-                    ["name"] = capability.Descriptor.Name,
-                    ["description"] = capability.Descriptor.Description,
-                    ["tags"] = tags,
-                    ["categories"] = categories,
-                    ["pluginId"] = capability.PluginId,
-                    ["available"] = availability.Allowed,
-                    ["inputSchema"] = capability.Descriptor.InputSchema?.DeepClone()
-                });
+                return true;
             }
 
-            var output = new JsonObject
+            foreach (var filterTag in filterTags)
             {
-                ["project"] = runtime.Project.RootPath,
-                ["capabilities"] = capabilities
-            };
-            Console.WriteLine(output.ToJsonString(AioJson.IndentedOptions));
-            return 0;
+                if (!availableTags.Contains(filterTag, StringComparer.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -709,8 +739,8 @@ namespace AIO.Core
                       Show this help.
 
                 Development commands (usable with --dev, --this, or dev <path>):
-                  list-actions                      List plugin-contributed capabilities and MCP tools as JSON, including tags.
-                  list-capabilities                 List plugin-contributed capabilities as JSON.
+                  list-actions                      List compact capability/tool summaries with tags as JSON.
+                  list-capabilities                 List compact capabilities with tags as JSON.
                   call-action <name> [json]         Invoke a plugin capability id or MCP tool name.
                   call-capability <id> [json]       Execute a plugin capability through the host execution pipeline.
 
@@ -719,6 +749,8 @@ namespace AIO.Core
                   --home <dir>      Override the global AIO MCP home directory (~/.aiomcp).
                   --plugin <path>   Load a local plugin manifest, build output, or project path without installing it.
                                     Repeatable; local plugins override installed plugins with the same identifier.
+                  --tag <tag>       Dev list filter: require a tag such as file.parse. Repeatable.
+                  --full            Dev list: include full input schemas (omitted by default to save tokens).
                   --grant           Grant the plugin's declared permissions in config.
                   --trust           Mark the plugin and its skills as trusted.
                 """);

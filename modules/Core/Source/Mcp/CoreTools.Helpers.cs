@@ -48,6 +48,42 @@ namespace AIO.Core.Mcp
         }
 
         /// <summary>
+        /// Enforces that a discovery query includes at least one narrowing filter so callers cannot
+        /// request an unfiltered catalogue dump that floods the model context.
+        /// </summary>
+        /// <param name="hasNarrowing">Whether at least one filter argument was supplied.</param>
+        /// <param name="toolName">The tool name included in the error message.</param>
+        /// <param name="filterDescription">A human-readable list of accepted narrowing filters.</param>
+        /// <remarks>
+        /// Throws a structured <see cref="AioToolException"/> with error code <c>narrowing_required</c>
+        /// when no filter was provided. The message tells the caller which filters can be used so it can
+        /// retry surgically instead of scanning the full registry.
+        /// </remarks>
+        /// <exception cref="AioToolException">
+        /// Thrown with <c>narrowing_required</c> when <paramref name="hasNarrowing"/> is false.
+        /// </exception>
+        /// <example>
+        /// <code>
+        /// RequireNarrowing(
+        ///     !string.IsNullOrWhiteSpace(query) || tags.Count &gt; 0,
+        ///     "search_capabilities",
+        ///     "query, tags, category, input_type, output_type or plugin_id");
+        /// </code>
+        /// </example>
+        private static void RequireNarrowing(bool hasNarrowing, string toolName, string filterDescription)
+        {
+            if (hasNarrowing)
+            {
+                return;
+            }
+
+            throw new AioToolException(
+                "narrowing_required",
+                $"{toolName} requires at least one narrowing filter: {filterDescription}. " +
+                "Unfiltered listing is disabled to protect the model context window.");
+        }
+
+        /// <summary>
         /// Resolves a caller-supplied path against the project root, enforcing the project boundary
         /// and mapping path failures to structured tool exceptions.
         /// </summary>
