@@ -140,6 +140,10 @@ namespace AIO.Core
         /// <param name="homeDirectory">Optional override of the global storage root; defaults to <c>$HOME/.aiomcp</c>.</param>
         /// <param name="configureGlobal">Optional callback that mutates and persists the global configuration before startup continues.</param>
         /// <param name="cancellationToken">Token used to cancel plugin loading.</param>
+        /// <param name="developmentPluginPaths">
+        /// Optional local plugin manifest, build output, or project paths loaded directly for development.
+        /// Development plugins take precedence over installed plugins with the same identifier.
+        /// </param>
         /// <returns>A started runtime instance ready to expose core tools.</returns>
         /// <exception cref="IOException">Thrown when storage or configuration files cannot be read or written.</exception>
         /// <exception cref="DirectoryNotFoundException">Thrown when the project directory cannot be resolved.</exception>
@@ -149,13 +153,18 @@ namespace AIO.Core
         /// var runtime = await AioRuntime.CreateAsync(
         ///     workingDirectory: "/path/to/project",
         ///     configureGlobal: cfg => cfg.Runtime.LogLevel = "debug");
+        ///
+        /// var devRuntime = await AioRuntime.CreateAsync(
+        ///     workingDirectory: "/path/to/project",
+        ///     developmentPluginPaths: ["./my-plugin/bin/Debug/net10.0"]);
         /// </code>
         /// </example>
         public static async Task<AioRuntime> CreateAsync(
             string workingDirectory,
             string? homeDirectory = null,
             Action<GlobalConfig>? configureGlobal = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            IReadOnlyList<string>? developmentPluginPaths = null)
         {
             // Initialize the global storage directory hierarchy before any file access.
             var storage = new GlobalStorage(homeDirectory);
@@ -180,7 +189,8 @@ namespace AIO.Core
             // Plugin loading must finish before project intelligence, executions and tools are wired,
             // because those components consume the populated registries.
             var plugins = new PluginManager(
-                storage, globalConfig, projectConfig, permissions, registries, project, logger, AioEventBus.Shared);
+                storage, globalConfig, projectConfig, permissions, registries, project, logger,
+                AioEventBus.Shared, developmentPluginPaths);
 
             await plugins.LoadAllAsync(cancellationToken);
 

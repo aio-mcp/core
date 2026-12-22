@@ -202,6 +202,11 @@ namespace AIO.Core.Plugins
         private readonly IEventBus _eventBus;
 
         /// <summary>
+        /// Optional local plugin manifest, build output, or project paths loaded directly for development.
+        /// </summary>
+        private readonly IReadOnlyList<string> _developmentPluginPaths;
+
+        /// <summary>
         /// The map of plugin identifier to loaded plugin state, compared case-insensitively.
         /// </summary>
         private readonly Dictionary<string, LoadedPlugin> _plugins = new(StringComparer.OrdinalIgnoreCase);
@@ -232,6 +237,11 @@ namespace AIO.Core.Plugins
         /// <param name="project">The project context exposed to plugin instances.</param>
         /// <param name="logger">The host logger used for plugin diagnostics.</param>
         /// <param name="eventBus">The shared event bus exposed through plugin contexts; defaults to <see cref="AioEventBus.Shared"/>.</param>
+        /// <param name="developmentPluginPaths">
+        /// Optional local plugin manifest, build output, or project paths loaded directly for development.
+        /// Development plugins are discovered from disk without installation and take precedence over installed
+        /// plugins with the same identifier.
+        /// </param>
         /// <remarks>
         /// The runtime configuration is read from <paramref name="globalConfig"/> once at construction.
         /// </remarks>
@@ -239,6 +249,10 @@ namespace AIO.Core.Plugins
         /// <code>
         /// var manager = new PluginManager(
         ///     storage, globalConfig, projectConfig, permissions, registries, project, logger);
+        ///
+        /// var devManager = new PluginManager(
+        ///     storage, globalConfig, projectConfig, permissions, registries, project, logger,
+        ///     developmentPluginPaths: ["./my-plugin/bin/Debug/net10.0"]);
         /// </code>
         /// </example>
         public PluginManager(
@@ -249,7 +263,8 @@ namespace AIO.Core.Plugins
             PlatformRegistries registries,
             ProjectContext project,
             AioLogger logger,
-            IEventBus? eventBus = null)
+            IEventBus? eventBus = null,
+            IReadOnlyList<string>? developmentPluginPaths = null)
         {
             _storage = storage;
             _globalConfig = globalConfig;
@@ -260,6 +275,7 @@ namespace AIO.Core.Plugins
             _project = project;
             _logger = logger;
             _eventBus = eventBus ?? AioEventBus.Shared;
+            _developmentPluginPaths = developmentPluginPaths ?? [];
         }
 
         /// <summary>
@@ -358,7 +374,7 @@ namespace AIO.Core.Plugins
 
             // Mark as loaded early to prevent concurrent or repeated load passes.
             _loaded = true;
-            var discovery = DiscoverExtensions(_storage.ExtensionsPath, _logger);
+            var discovery = DiscoverForLoad();
 
             // Record manifest and duplicate issues from discovery as diagnostics.
             foreach (var issue in discovery.Issues)
@@ -1064,6 +1080,172 @@ namespace AIO.Core.Plugins
                     // Ignore unload issues during shutdown.
                 }
             }
+        }
+
+        /// <summary>
+        /// Combines installed extension discovery with any development plugin paths, giving development plugins
+        /// precedence when identifiers collide.
+        /// </summary>
+        /// <returns>The merged extension discovery result used by <see cref="LoadAllAsync"/>.</returns>
+        /// <remarks>
+        /// Local development plugins are not copied into storage; they are discovered directly from the paths
+        /// supplied at startup and replace any installed extension with the same plugin identifier.
+        /// </remarks>
+        /// <example>
+        /// <code>
+        /// var discovery = DiscoverForLoad();
+        /// foreach (var extension in discovery.Extensions)
+        /// {
+        ///     Console.WriteLine(extension.Manifest.Id);
+        /// }
+        /// </code>
+        /// </example>
+        private ExtensionDiscoveryResult DiscoverForLoad()
+        {
+            var result = DiscoverExtensions(_storage.ExtensionsPath, _logger);
+            if (_developmentPluginPaths.Count == 0)
+            {
+                return result;
+            }
+
+            var development = DiscoverDevelopmentExtensions(_developmentPluginPaths, _logger);
+            foreach (var extension in development.Extensions)
+            {
+                result.Extensions.RemoveAll(existing =>
+                    string.Equals(existing.Manifest.Id, extension.Manifest.Id, StringComparison.OrdinalIgnoreCase));
+                result.Extensions.Add(extension);
+            }
+
+            result.Issues.AddRange(development.Issues);
+            result.Extensions.Sort((left, right) =>
+                string.Compare(left.Manifest.Id, right.Manifest.Id, StringComparison.OrdinalIgnoreCase));
+            return result;
+        }
+
+        /// <summary>
+        /// Discovers local development plugin extensions from manifest files, build output directories,
+        /// or plugin project directories.
+        /// </summary>
+        /// <param name="paths">The local manifest, output, or project paths to scan.</param>
+        /// <param name="logger">Optional logger for manifest parse warnings.</param>
+        /// <returns>The discovered local extensions and any path or manifest diagnostics.</returns>
+        /// <remarks>
+        /// A project directory with a <c>bin</c> folder is scanned through its build output first so stale
+        /// source-level manifests do not interfere. A direct manifest file selects only that manifest.
+        /// </remarks>
+        /// <example>
+        /// <code>
+        /// var discovery = DiscoverDevelopmentExtensions(
+        ///     ["./my-plugin/Source", "./other/plugin/bin/Debug/net10.0"],
+        ///     logger);
+        /// </code>
+        /// </example>
+        private static ExtensionDiscoveryResult DiscoverDevelopmentExtensions(
+            IReadOnlyList<string> paths,
+            AioLogger? logger)
+        {
+            var result = new ExtensionDiscoveryResult();
+            var seenManifests = new HashSet<string>(StringComparer.Ordinal);
+            var byId = new Dictionary<string, DiscoveredExtension>(StringComparer.OrdinalIgnoreCase);
+
+            void Merge(ExtensionDiscoveryResult discovery)
+            {
+                foreach (var extension in discovery.Extensions)
+                {
+                    if (seenManifests.Add(extension.ManifestPath))
+                    {
+                        byId[extension.Manifest.Id] = extension;
+                    }
+                }
+
+                result.Issues.AddRange(discovery.Issues);
+            }
+
+            foreach (var rawPath in paths)
+            {
+                var path = Path.GetFullPath(rawPath);
+
+                if (File.Exists(path))
+                {
+                    if (!path.EndsWith(".plugin.json", StringComparison.OrdinalIgnoreCase))
+                    {
+                        result.Issues.Add(new AioDiagnostic(
+                            "error",
+                            "development_plugin_invalid",
+                            $"Development plugin path '{path}' must be a *.plugin.json manifest or a directory."));
+                        continue;
+                    }
+
+                    var discovery = DiscoverExtensions(Path.GetDirectoryName(path)!, logger);
+                    foreach (var extension in discovery.Extensions)
+                    {
+                        if (string.Equals(extension.ManifestPath, path, StringComparison.Ordinal) &&
+                            seenManifests.Add(extension.ManifestPath))
+                        {
+                            byId[extension.Manifest.Id] = extension;
+                        }
+                    }
+
+                    result.Issues.AddRange(discovery.Issues);
+                    continue;
+                }
+
+                if (!Directory.Exists(path))
+                {
+                    result.Issues.Add(new AioDiagnostic(
+                        "error",
+                        "development_plugin_not_found",
+                        $"Development plugin path '{path}' was not found."));
+                    continue;
+                }
+
+                var bin = Path.Combine(path, "bin");
+                if (Directory.Exists(bin))
+                {
+                    var binDiscovery = DiscoverExtensions(bin, logger);
+                    if (binDiscovery.Extensions.Count > 0)
+                    {
+                        Merge(binDiscovery);
+                        continue;
+                    }
+                }
+
+                // For repository or solution directories, prefer nested build output folders so
+                // source-level manifests without a next-to-manifest assembly do not create noise.
+                var nestedBins = new List<string>();
+                try
+                {
+                    foreach (var nestedBin in Directory.EnumerateDirectories(path, "bin", SearchOption.AllDirectories))
+                    {
+                        nestedBins.Add(nestedBin);
+                    }
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    // Ignore unreadable subdirectories during development discovery.
+                }
+
+                var mergedNested = false;
+                foreach (var nestedBin in nestedBins)
+                {
+                    var binDiscovery = DiscoverExtensions(nestedBin, logger);
+                    if (binDiscovery.Extensions.Count > 0)
+                    {
+                        Merge(binDiscovery);
+                        mergedNested = true;
+                    }
+                }
+
+                if (mergedNested)
+                {
+                    continue;
+                }
+
+                Merge(DiscoverExtensions(path, logger));
+            }
+
+            result.Extensions.AddRange(byId.Values.OrderBy(e => e.Manifest.Id, StringComparer.OrdinalIgnoreCase));
+            return result;
         }
 
         /// <summary>

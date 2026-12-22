@@ -1,6 +1,8 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using AIO.Core.Configuration;
 using AIO.Core.Mcp;
 using AIO.Core.Plugins;
@@ -17,6 +19,10 @@ namespace AIO.Core
     /// <code>
     /// aio-mcp
     /// aio-mcp serve --project ./my-project
+    /// aio-mcp serve --plugin ./my-plugin/Source
+    /// aio-mcp dev ./my-plugin/Source --project ./my-project
+    /// aio-mcp --dev list-actions
+    /// aio-mcp --dev call-action read_file_tokens {"path":"README.md"}
     /// aio-mcp install ./bin/Release/net10.0 --grant --trust
     /// aio-mcp --version
     /// </code>
@@ -54,6 +60,43 @@ namespace AIO.Core
                 if (first == "serve")
                 {
                     return await ServeAsync(args[1..]);
+                }
+
+                if (first is "--dev" or "--this")
+                {
+                    var rest = args[1..];
+                    if (rest.Any(IsDevCommand))
+                    {
+                        return await DevCommandAsync(rest, Directory.GetCurrentDirectory());
+                    }
+
+                    var devServeArgs = new string[rest.Length + 2];
+                    devServeArgs[0] = "--plugin";
+                    devServeArgs[1] = Directory.GetCurrentDirectory();
+                    Array.Copy(rest, 0, devServeArgs, 2, rest.Length);
+                    return await ServeAsync(devServeArgs);
+                }
+
+                if (first == "dev")
+                {
+                    if (args.Length < 2 || args[1].StartsWith("--", StringComparison.Ordinal))
+                    {
+                        throw new ArgumentException(
+                            "Usage: aio-mcp dev <plugin-path> [list-actions|list-capabilities|call-action|call-capability] [--project <dir>] [--home <dir>]");
+                    }
+
+                    var devPluginPath = args[1];
+                    var rest = args[2..];
+                    if (rest.Any(IsDevCommand))
+                    {
+                        return await DevCommandAsync(rest, devPluginPath);
+                    }
+
+                    var serveArgs = new string[rest.Length + 2];
+                    serveArgs[0] = "--plugin";
+                    serveArgs[1] = devPluginPath;
+                    Array.Copy(rest, 0, serveArgs, 2, rest.Length);
+                    return await ServeAsync(serveArgs);
                 }
 
                 if (first == "install")
@@ -95,6 +138,7 @@ namespace AIO.Core
 
             var projectDirectory = Directory.GetCurrentDirectory();
             string? homeDirectory = null;
+            var pluginPaths = new List<string>();
 
             for (var i = 0; i < args.Length; i++)
             {
@@ -105,6 +149,9 @@ namespace AIO.Core
                         break;
                     case "--home":
                         homeDirectory = RequireOptionValue(args, ref i, "--home");
+                        break;
+                    case "--plugin":
+                        pluginPaths.Add(RequireOptionValue(args, ref i, "--plugin"));
                         break;
                     default:
                         throw new ArgumentException($"Unknown option '{args[i]}'. Run 'aio-mcp --help' for usage.");
@@ -124,7 +171,10 @@ namespace AIO.Core
                 cancellation.Cancel();
             });
 
-            var runtime = await AioRuntime.CreateAsync(projectDirectory, homeDirectory);
+            var runtime = await AioRuntime.CreateAsync(
+                projectDirectory,
+                homeDirectory,
+                developmentPluginPaths: pluginPaths.Count == 0 ? null : pluginPaths);
             try
             {
                 // stdout is reserved for MCP JSON-RPC messages, so all streams use UTF-8 without BOM
@@ -153,6 +203,373 @@ namespace AIO.Core
             {
                 await runtime.ShutdownAsync();
             }
+        }
+
+        /// <summary>
+        /// Determines whether a token names a development command handled without starting the MCP server.
+        /// </summary>
+        /// <param name="value">The argument token to test.</param>
+        /// <returns><see langword="true"/> for a recognized development command name.</returns>
+        /// <example>
+        /// <code>
+        /// bool isCommand = IsDevCommand("list-actions");
+        /// </code>
+        /// </example>
+        private static bool IsDevCommand(string value) =>
+            value is "list-actions" or "list-capabilities" or "call-action" or "call-capability";
+
+        /// <summary>
+        /// Executes a development command against a local plugin path without installing it.
+        /// </summary>
+        /// <param name="args">Command arguments including the command name and local plugin paths.</param>
+        /// <param name="defaultPluginPath">The local plugin path used when no <c>--plugin</c> option is supplied.</param>
+        /// <returns>Zero on success, one for a failed action or capability call, or two for invalid usage.</returns>
+        /// <remarks>
+        /// Supported commands are <c>list-actions</c>, <c>list-capabilities</c>, <c>call-action</c>
+        /// and <c>call-capability</c>. Options <c>--project</c>, <c>--home</c>, and repeatable
+        /// <c>--plugin</c> apply to every development command. JSON output is printed to stdout so it
+        /// can be piped to other tools.
+        /// </remarks>
+        /// <example>
+        /// <code>
+        /// await DevCommandAsync(["--dev", "list-actions"], Directory.GetCurrentDirectory());
+        /// await DevCommandAsync(["call-action", "read_file_tokens", "{\"path\":\"README.md\"}"], ".");
+        /// </code>
+        /// </example>
+        private static async Task<int> DevCommandAsync(string[] args, string? defaultPluginPath = null)
+        {
+            var projectDirectory = Directory.GetCurrentDirectory();
+            string? homeDirectory = null;
+            var pluginPaths = new List<string>();
+            var positionals = new List<string>();
+
+            if (!string.IsNullOrWhiteSpace(defaultPluginPath))
+            {
+                pluginPaths.Add(defaultPluginPath);
+            }
+
+            for (var i = 0; i < args.Length; i++)
+            {
+                switch (args[i])
+                {
+                    case "--project":
+                        projectDirectory = RequireOptionValue(args, ref i, "--project");
+                        break;
+                    case "--home":
+                        homeDirectory = RequireOptionValue(args, ref i, "--home");
+                        break;
+                    case "--plugin":
+                        pluginPaths.Add(RequireOptionValue(args, ref i, "--plugin"));
+                        break;
+                    case "--help":
+                    case "-h":
+                        PrintUsage();
+                        return 0;
+                    default:
+                        if (args[i].StartsWith("--", StringComparison.Ordinal))
+                        {
+                            throw new ArgumentException($"Unknown option '{args[i]}'. Run 'aio-mcp --help' for usage.");
+                        }
+
+                        positionals.Add(args[i]);
+                        break;
+                }
+            }
+
+            if (positionals.Count == 0)
+            {
+                throw new ArgumentException(
+                    "Usage: aio-mcp --dev <list-actions|list-capabilities|call-action|call-capability> [options]");
+            }
+
+            var command = positionals[0];
+            var runtime = await AioRuntime.CreateAsync(
+                projectDirectory,
+                homeDirectory,
+                developmentPluginPaths: pluginPaths.Count == 0 ? null : pluginPaths);
+            try
+            {
+                return command switch
+                {
+                    "list-actions" => ListActions(runtime),
+                    "list-capabilities" => ListCapabilities(runtime),
+                    "call-action" => await CallActionAsync(runtime, positionals),
+                    "call-capability" => await CallCapabilityAsync(runtime, positionals),
+                    _ => throw new ArgumentException(
+                        $"Unknown development command '{command}'. Use list-actions, list-capabilities, call-action or call-capability.")
+                };
+            }
+            finally
+            {
+                await runtime.ShutdownAsync();
+            }
+        }
+
+        /// <summary>
+        /// Prints plugin-contributed capabilities and actions (MCP tools), active plugins, and diagnostics as JSON.
+        /// </summary>
+        /// <param name="runtime">The initialized runtime whose plugin actions should be listed.</param>
+        /// <returns>Zero when the snapshot was written.</returns>
+        /// <example>
+        /// <code>
+        /// int exitCode = ListActions(runtime);
+        /// </code>
+        /// </example>
+        private static int ListActions(AioRuntime runtime)
+        {
+            var plugins = new JsonArray();
+            foreach (var plugin in runtime.Plugins.Plugins)
+            {
+                plugins.Add(new JsonObject
+                {
+                    ["id"] = plugin.Manifest.Id,
+                    ["name"] = plugin.Manifest.DisplayName,
+                    ["version"] = plugin.Manifest.Version,
+                    ["state"] = plugin.State.ToString().ToLowerInvariant(),
+                    ["error"] = plugin.Error
+                });
+            }
+
+            var diagnostics = new JsonArray();
+            foreach (var diagnostic in runtime.Plugins.Diagnostics)
+            {
+                diagnostics.Add(diagnostic.ToJson());
+            }
+
+            var actions = new JsonArray();
+
+            foreach (var capability in runtime.Registries.Capabilities.All())
+            {
+                var availability = runtime.Registries.Capabilities.Evaluate(capability);
+                var tags = new JsonArray();
+                foreach (var tag in capability.Descriptor.Tags)
+                {
+                    tags.Add(tag);
+                }
+
+                var categories = new JsonArray();
+                foreach (var category in capability.Descriptor.Categories)
+                {
+                    categories.Add(category);
+                }
+
+                var item = new JsonObject
+                {
+                    ["kind"] = "capability",
+                    ["name"] = capability.Descriptor.Id,
+                    ["title"] = capability.Descriptor.Name,
+                    ["description"] = capability.Descriptor.Description,
+                    ["tags"] = tags,
+                    ["categories"] = categories,
+                    ["pluginId"] = capability.PluginId,
+                    ["available"] = availability.Allowed,
+                    ["inputSchema"] = capability.Descriptor.InputSchema?.DeepClone()
+                };
+
+                if (!availability.Allowed)
+                {
+                    var reasons = new JsonArray();
+                    foreach (var reason in availability.Reasons)
+                    {
+                        reasons.Add(reason);
+                    }
+
+                    item["reasons"] = reasons;
+                }
+
+                actions.Add(item);
+            }
+
+            foreach (var tool in runtime.Registries.Tools.All())
+            {
+                var availability = runtime.Registries.Tools.Evaluate(tool);
+                var item = new JsonObject
+                {
+                    ["kind"] = "tool",
+                    ["name"] = tool.Descriptor.Name,
+                    ["title"] = tool.Descriptor.Title,
+                    ["description"] = tool.Descriptor.Description,
+                    ["tags"] = new JsonArray(),
+                    ["pluginId"] = tool.PluginId,
+                    ["available"] = availability.Allowed,
+                    ["inputSchema"] = tool.Descriptor.InputSchema?.DeepClone()
+                };
+
+                if (!availability.Allowed)
+                {
+                    var reasons = new JsonArray();
+                    foreach (var reason in availability.Reasons)
+                    {
+                        reasons.Add(reason);
+                    }
+
+                    item["reasons"] = reasons;
+                }
+
+                actions.Add(item);
+            }
+
+            var output = new JsonObject
+            {
+                ["project"] = runtime.Project.RootPath,
+                ["actions"] = actions,
+                ["plugins"] = plugins,
+                ["diagnostics"] = diagnostics
+            };
+            Console.WriteLine(output.ToJsonString(AioJson.IndentedOptions));
+            return 0;
+        }
+
+        /// <summary>
+        /// Prints plugin-contributed capabilities and their availability as JSON.
+        /// </summary>
+        /// <param name="runtime">The initialized runtime whose capabilities should be listed.</param>
+        /// <returns>Zero when the snapshot was written.</returns>
+        /// <example>
+        /// <code>
+        /// int exitCode = ListCapabilities(runtime);
+        /// </code>
+        /// </example>
+        private static int ListCapabilities(AioRuntime runtime)
+        {
+            var capabilities = new JsonArray();
+            foreach (var capability in runtime.Registries.Capabilities.All())
+            {
+                var availability = runtime.Registries.Capabilities.Evaluate(capability);
+                var tags = new JsonArray();
+                foreach (var tag in capability.Descriptor.Tags)
+                {
+                    tags.Add(tag);
+                }
+
+                var categories = new JsonArray();
+                foreach (var category in capability.Descriptor.Categories)
+                {
+                    categories.Add(category);
+                }
+
+                capabilities.Add(new JsonObject
+                {
+                    ["id"] = capability.Descriptor.Id,
+                    ["name"] = capability.Descriptor.Name,
+                    ["description"] = capability.Descriptor.Description,
+                    ["tags"] = tags,
+                    ["categories"] = categories,
+                    ["pluginId"] = capability.PluginId,
+                    ["available"] = availability.Allowed,
+                    ["inputSchema"] = capability.Descriptor.InputSchema?.DeepClone()
+                });
+            }
+
+            var output = new JsonObject
+            {
+                ["project"] = runtime.Project.RootPath,
+                ["capabilities"] = capabilities
+            };
+            Console.WriteLine(output.ToJsonString(AioJson.IndentedOptions));
+            return 0;
+        }
+
+        /// <summary>
+        /// Invokes a plugin-contributed MCP tool through the host server pipeline for development testing.
+        /// </summary>
+        /// <param name="runtime">The initialized runtime exposing the plugin action.</param>
+        /// <param name="positionals">Positional arguments containing the action name and optional JSON arguments.</param>
+        /// <returns>Zero when the action succeeds; one when it returns an error; two for invalid usage.</returns>
+        /// <remarks>
+        /// When no JSON argument is provided the action receives an empty object. The printed payload is the
+        /// MCP tool result envelope, including content, structuredContent and isError.
+        /// </remarks>
+        /// <example>
+        /// <code>
+        /// int exitCode = await CallActionAsync(runtime, ["call-action", "read_file_tokens", "{\"path\":\"README.md\"}"]);
+        /// </code>
+        /// </example>
+        private static async Task<int> CallActionAsync(AioRuntime runtime, IReadOnlyList<string> positionals)
+        {
+            if (positionals.Count < 2)
+            {
+                throw new ArgumentException("Usage: aio-mcp --dev call-action <action-name-or-capability-id> [json-arguments]");
+            }
+
+            var name = positionals[1];
+            var argumentsJson = positionals.Count > 2 ? positionals[2] : "{}";
+
+            if (runtime.Registries.Capabilities.Get(name) is not null)
+            {
+                return await InvokeCapabilityAsync(runtime, name, argumentsJson);
+            }
+
+            using var argumentsDocument = JsonDocument.Parse(argumentsJson);
+            var request = new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = 1,
+                ["method"] = "tools/call",
+                ["params"] = new JsonObject
+                {
+                    ["name"] = name,
+                    ["arguments"] = JsonNode.Parse(argumentsDocument.RootElement.GetRawText())
+                }
+            };
+
+            var server = new McpServer(runtime);
+            var response = await server.ProcessLineAsync(request.ToJsonString(), CancellationToken.None);
+            var result = response?["result"];
+            Console.WriteLine((result ?? response)?.ToJsonString(AioJson.IndentedOptions) ?? "null");
+            return result?["isError"]?.GetValue<bool>() == true ? 1 : 0;
+        }
+
+        /// <summary>
+        /// Executes a plugin-contributed capability through the core execution tool for development testing.
+        /// </summary>
+        /// <param name="runtime">The initialized runtime exposing the capability.</param>
+        /// <param name="positionals">Positional arguments containing the capability id and optional JSON arguments.</param>
+        /// <returns>Zero when the capability succeeds; one when execution reports an error; two for invalid usage.</returns>
+        /// <example>
+        /// <code>
+        /// int exitCode = await CallCapabilityAsync(runtime, ["call-capability", "acme.words.count", "{\"path\":\"README.md\"}"]);
+        /// </code>
+        /// </example>
+        private static Task<int> CallCapabilityAsync(AioRuntime runtime, IReadOnlyList<string> positionals)
+        {
+            if (positionals.Count < 2)
+            {
+                throw new ArgumentException("Usage: aio-mcp --dev call-capability <capability-id> [json-arguments]");
+            }
+
+            var id = positionals[1];
+            var argumentsJson = positionals.Count > 2 ? positionals[2] : "{}";
+            return InvokeCapabilityAsync(runtime, id, argumentsJson);
+        }
+
+        /// <summary>
+        /// Executes a capability by identifier through the core execution tool and prints the JSON outcome.
+        /// </summary>
+        /// <param name="runtime">The initialized runtime exposing the capability.</param>
+        /// <param name="id">The capability identifier to execute.</param>
+        /// <param name="argumentsJson">The JSON arguments text passed to the capability.</param>
+        /// <returns>Zero when the capability succeeds; one when execution reports an error.</returns>
+        /// <example>
+        /// <code>
+        /// int exitCode = await InvokeCapabilityAsync(runtime, "codeintelligence.file.tokens", "{\"path\":\"README.md\"}");
+        /// </code>
+        /// </example>
+        private static async Task<int> InvokeCapabilityAsync(AioRuntime runtime, string id, string argumentsJson)
+        {
+            var payload = new JsonObject
+            {
+                ["capability_id"] = id,
+                ["arguments"] = JsonNode.Parse(argumentsJson)
+            };
+
+            using var document = JsonDocument.Parse(payload.ToJsonString());
+            var outcome = await runtime.Tools.CallAsync(
+                "execute_capability",
+                document.RootElement.Clone(),
+                CancellationToken.None);
+            Console.WriteLine(outcome.Payload?.ToJsonString(AioJson.IndentedOptions) ?? "null");
+            return outcome.IsError ? 1 : 0;
         }
 
         /// <summary>
@@ -276,8 +693,14 @@ namespace AIO.Core
                 aio-mcp - All-in-One Model Context Protocol Platform
 
                 Usage:
-                  aio-mcp [serve] [--project <dir>] [--home <dir>]
+                  aio-mcp [serve] [--project <dir>] [--home <dir>] [--plugin <path>]
                       Start the MCP server over stdio. This is the default command.
+                  aio-mcp dev <plugin-path> [options]
+                      Start the MCP server with a local plugin path loaded directly for development.
+                  aio-mcp --dev <command> [options]
+                  aio-mcp --this <command> [options]
+                      Load the current directory as a local development plugin and run a dev command.
+                      With no command, starts the MCP server with the current directory loaded.
                   aio-mcp install <plugin-dir-or-manifest> [--grant] [--trust] [--home <dir>]
                       Install a plugin from a directory containing aio.plugin.json.
                   aio-mcp --version
@@ -285,9 +708,17 @@ namespace AIO.Core
                   aio-mcp --help
                       Show this help.
 
+                Development commands (usable with --dev, --this, or dev <path>):
+                  list-actions                      List plugin-contributed capabilities and MCP tools as JSON, including tags.
+                  list-capabilities                 List plugin-contributed capabilities as JSON.
+                  call-action <name> [json]         Invoke a plugin capability id or MCP tool name.
+                  call-capability <id> [json]       Execute a plugin capability through the host execution pipeline.
+
                 Options:
                   --project <dir>   Project directory (defaults to the current directory).
                   --home <dir>      Override the global AIO MCP home directory (~/.aiomcp).
+                  --plugin <path>   Load a local plugin manifest, build output, or project path without installing it.
+                                    Repeatable; local plugins override installed plugins with the same identifier.
                   --grant           Grant the plugin's declared permissions in config.
                   --trust           Mark the plugin and its skills as trusted.
                 """);
