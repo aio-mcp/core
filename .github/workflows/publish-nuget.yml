@@ -16,8 +16,6 @@ jobs:
   publish:
     name: Pack and publish to nuget.org
     runs-on: ubuntu-latest
-    environment: release
-
     # Required for NuGet Trusted Publishing (OIDC token exchange via NuGet/login).
     permissions:
       contents: read

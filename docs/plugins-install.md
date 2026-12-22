@@ -38,7 +38,7 @@ aio-mcp install nuget:Acme.Tools@1.2.0
 aio-mcp install nuget:Acme.Tools@1.2.0 --grant --trust
 ```
 
-The package must contain the plugin manifest (`aio.plugin.json`) and the compiled entry assembly in the layout expected by the plugin loader. Pin an explicit version in shared projects and MCP client configurations for reproducible setups.
+The package must contain the plugin manifest (`aio.plugin.json`) and the compiled entry assembly in the layout expected by the plugin loader. NuGet package dependencies are resolved and copied into the installed plugin payload automatically. Pin an explicit version in shared projects and MCP client configurations for reproducible setups.
 
 ## Install from Git or GitHub
 

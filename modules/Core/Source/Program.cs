@@ -103,7 +103,7 @@ namespace AIO.Core
 
                 if (first == "install")
                 {
-                    return InstallPlugin(args[1..]);
+                    return await InstallPlugin(args[1..]);
                 }
 
                 // Arguments that start with "--" are treated as serve options. This lets harnesses
@@ -603,12 +603,12 @@ namespace AIO.Core
         }
 
         /// <summary>
-        /// Installs a plugin directory or manifest into the AIO MCP extensions directory and
-        /// optionally grants its declared permissions and marks it trusted.
+        /// Installs a plugin from a local path or plugin reference into the AIO MCP extensions
+        /// directory and optionally grants its declared permissions and marks it trusted.
         /// </summary>
-        /// <param name="args">The plugin source path and install flags.</param>
+        /// <param name="args">The plugin source and install flags.</param>
         /// <returns>Zero on success; non-zero when arguments are invalid.</returns>
-        private static int InstallPlugin(string[] args)
+        private static async Task<int> InstallPlugin(string[] args)
         {
             var grant = false;
             var trust = false;
@@ -650,13 +650,21 @@ namespace AIO.Core
 
             if (string.IsNullOrWhiteSpace(source))
             {
-                throw new ArgumentException("Usage: aio-mcp install <plugin-dir-or-manifest> [--grant] [--trust] [--home <dir>]");
+                throw new ArgumentException(
+                    "Usage: aio-mcp install <plugin-reference> [--grant] [--trust] [--home <dir>]\n" +
+                    "References: local path, nuget:<package>[@version], github:<owner>/<repo>[@ref][#subpath], git:<url>[@ref][#subpath].");
             }
 
             var storage = new GlobalStorage(homeDirectory);
             storage.Initialize();
             var config = GlobalConfigStore.LoadOrCreate(storage, out _);
-            var result = PluginInstaller.Install(storage, config, source, grant, trust);
+            var result = await PluginSourceInstaller.InstallAsync(
+                storage,
+                config,
+                source,
+                grant,
+                trust,
+                CancellationToken.None);
 
             Console.WriteLine($"Installed {result.PluginId} {result.Version}");
             Console.WriteLine($"  location:   {result.DestinationPath}");
@@ -731,8 +739,9 @@ namespace AIO.Core
                   aio-mcp --this <command> [options]
                       Load the current directory as a local development plugin and run a dev command.
                       With no command, starts the MCP server with the current directory loaded.
-                  aio-mcp install <plugin-dir-or-manifest> [--grant] [--trust] [--home <dir>]
-                      Install a plugin from a directory containing aio.plugin.json.
+                  aio-mcp install <plugin-reference> [--grant] [--trust] [--home <dir>]
+                      Install a plugin from a local path, nuget:<package>[@version],
+                      github:<owner>/<repo>[@ref][#subpath], or git:<url>[@ref][#subpath].
                   aio-mcp --version
                       Show the tool version.
                   aio-mcp --help
