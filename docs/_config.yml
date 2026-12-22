@@ -5,7 +5,7 @@ description: >-
   Independently built plugins contribute capabilities, knowledge, file handlers
   and analytical engines through one coherent runtime.
 url: "https://aio-mcp.github.io"
-baseurl: "/aio-mcp"
+baseurl: "/core"
 repository: aio-mcp/core
 
 markdown: kramdown

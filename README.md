@@ -10,12 +10,12 @@
 [![NuGet AIO.Core](https://img.shields.io/nuget/v/AIO.Core?label=AIO.Core&logo=nuget&color=004880)](https://www.nuget.org/packages/AIO.Core)
 [![NuGet AIO.Sdk](https://img.shields.io/nuget/v/AIO.Sdk?label=AIO.Sdk&logo=nuget&color=004880)](https://www.nuget.org/packages/AIO.Sdk)
 [![Downloads](https://img.shields.io/nuget/dt/AIO.Core?label=downloads&logo=nuget&color=004880)](https://www.nuget.org/packages/AIO.Core)
-[![Docs](https://img.shields.io/badge/docs-aio--mcp.github.io-0f766e?logo=readthedocs&logoColor=white)](https://aio-mcp.github.io/core)
+[![Docs](https://img.shields.io/badge/docs-aio--mcp.github.io%2Fcore-0f766e?logo=readthedocs&logoColor=white)](https://aio-mcp.github.io/core/)
 [![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![MCP](https://img.shields.io/badge/protocol-MCP-6d28d9)](https://modelcontextprotocol.io/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/aio-mcp/core/pulls)
 
-[Documentation](https://aio-mcp.github.io/core) · [Getting Started](https://aio-mcp.github.io/coregetting-started/) · [Plugin Guide](https://aio-mcp.github.io/coreplugins/)
+[Documentation](https://aio-mcp.github.io/core/) · [Getting Started](https://aio-mcp.github.io/core/getting-started/) · [Plugin Guide](https://aio-mcp.github.io/core/plugins/)
 
 </div>
 
@@ -83,13 +83,13 @@ dotnet add package AIO.Core
 dotnet add package AIO.Sdk
 ```
 
-Then head to the **[documentation](https://aio-mcp.github.io/core)** to explore the concepts, start building, or write your first plugin.
+Then head to the **[documentation](https://aio-mcp.github.io/core/)** to explore the concepts, start building, or write your first plugin.
 
 ## Documentation
 
-- **[Getting Started](https://aio-mcp.github.io/coregetting-started/)** — packages, setup and your first steps
-- **[Core Concepts](https://aio-mcp.github.io/coreconcepts/)** — capabilities, skills, execution, enrichment and more
-- **[Building Plugins](https://aio-mcp.github.io/coreplugins/)** — extend the platform with your own domain
+- **[Getting Started](https://aio-mcp.github.io/core/getting-started/)** — packages, setup and your first steps
+- **[Core Concepts](https://aio-mcp.github.io/core/concepts/)** — capabilities, skills, execution, enrichment and more
+- **[Building Plugins](https://aio-mcp.github.io/core/plugins/)** — extend the platform with your own domain
 
 ## Contributing
 
