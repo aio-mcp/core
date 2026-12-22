@@ -1,35 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="180" viewBox="0 0 720 180" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="140" viewBox="0 0 640 140" role="img" aria-labelledby="title desc">
   <title id="title">AIO MCP</title>
   <desc id="desc">AIO MCP — All-in-One Model Context Protocol Platform</desc>
-  <defs>
-    <linearGradient id="icon-gradient" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#22d3ee"/>
-      <stop offset="55%" stop-color="#818cf8"/>
-      <stop offset="100%" stop-color="#e879f9"/>
-    </linearGradient>
-    <linearGradient id="accent-gradient" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#67e8f9"/>
-      <stop offset="100%" stop-color="#c084fc"/>
-    </linearGradient>
-    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
-      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#94a3b8" stroke-opacity="0.07" stroke-width="1"/>
-    </pattern>
-  </defs>
-
-  <rect x="1" y="1" width="718" height="178" rx="28" fill="#06080d" stroke="#1e293b" stroke-width="2"/>
-  <rect x="1" y="1" width="718" height="178" rx="28" fill="url(#grid)"/>
-
-  <rect x="26" y="32" width="116" height="116" rx="30" fill="url(#icon-gradient)"/>
-  <circle cx="58" cy="68" r="8" fill="#05070b" fill-opacity="0.9"/>
-  <circle cx="108" cy="58" r="7" fill="#05070b" fill-opacity="0.78"/>
-  <circle cx="103" cy="112" r="9" fill="#05070b" fill-opacity="0.9"/>
-  <circle cx="56" cy="119" r="6" fill="#05070b" fill-opacity="0.72"/>
-  <path d="M65 69 L101 60 M65 71 L95 106 M106 115 L61 118 M105 64 L104 103"
-        stroke="#05070b" stroke-opacity="0.65" stroke-width="4" stroke-linecap="round"/>
-  <path d="M84 48 L106 132" stroke="#05070b" stroke-opacity="0.88" stroke-width="4" stroke-linecap="round"/>
-
-  <text x="168" y="94" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
-        font-size="62" font-weight="800" letter-spacing="-1.5" fill="#f8fafc">AIO <tspan fill="url(#accent-gradient)">MCP</tspan></text>
-  <text x="171" y="130" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
-        font-size="15" font-weight="600" letter-spacing="1.2" fill="#94a3b8">ALL-IN-ONE MODEL CONTEXT PROTOCOL PLATFORM</text>
+  <rect x="1" y="1" width="638" height="138" rx="20" fill="#f8fafc" stroke="#e2e8f0" stroke-width="2"/>
+  <rect x="26" y="30" width="80" height="80" rx="20" fill="#0f172a"/>
+  <circle cx="48" cy="54" r="5" fill="#ffffff"/>
+  <circle cx="82" cy="48" r="4.5" fill="#ffffff" fill-opacity="0.85"/>
+  <circle cx="78" cy="86" r="5.5" fill="#ffffff"/>
+  <circle cx="47" cy="91" r="4" fill="#ffffff" fill-opacity="0.8"/>
+  <path d="M53 55 L78 49 M53 56 L73 82 M73 84 L51 90 M79 53 L78 80" stroke="#ffffff" stroke-opacity="0.65" stroke-width="2.5" stroke-linecap="round"/>
+  <text x="132" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="46" font-weight="700" letter-spacing="-1" fill="#0f172a">AIO MCP</text>
+  <text x="134" y="101" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#64748b">All-in-One Model Context Protocol Platform</text>
 </svg>

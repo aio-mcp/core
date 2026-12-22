@@ -1,75 +1,64 @@
 ---
-layout: page
+layout: doc
 title: Getting Started
-description: Install AIO MCP packages and take your first steps with the runtime and plugin SDK.
+description: Install the aio-mcp CLI and plugin SDK, then start building with AIO MCP.
 permalink: /getting-started/
-container_class: page-narrow content
 ---
 
-<p class="eyebrow">Getting Started</p>
+# Getting Started
 
-# Start building with AIO MCP
+AIO MCP has two packages with two different jobs:
 
-<p class="lead">
-AIO MCP is distributed as two focused NuGet packages. Pick the one that matches what you are building — or use both together.
-</p>
+| Package | Type | Used for |
+|---|---|---|
+| **`AIO.Core`** | .NET tool | Running the `aio-mcp` MCP server. |
+| **`AIO.Sdk`** | Library | Building plugins. |
 
-## 1. Install the packages
-
-**AIO.Core** is the runtime that powers capability discovery, execution, enrichment, project intelligence and MCP handling.
+## Install the CLI
 
 ```bash
-dotnet add package AIO.Core
+dotnet tool install --global AIO.Core
 ```
 
-**AIO.Sdk** is the public contract for building plugins. Add it to any plugin repository.
+Verify the command is available:
+
+```bash
+aio-mcp --version
+```
+
+When an MCP client launches `aio-mcp`, it starts an MCP server over stdio using the current working directory as the project. Nothing is printed to stdout except MCP messages, so it can be used directly in harness configuration.
+
+## Install the plugin SDK
+
+If you are writing a plugin, add `AIO.Sdk` to your plugin project:
 
 ```bash
 dotnet add package AIO.Sdk
 ```
 
-<div class="callout">
-  <div>Both packages target <strong>.NET 10</strong>. The SDK package is what third-party plugins compile against; the Core package brings the full runtime.</div>
-</div>
+Plugin projects compile against the SDK and are installed into the CLI's extensions directory:
 
-## 2. Understand the pieces
-
-- **Capabilities** describe outcomes the platform can accomplish, such as analysing changes or inspecting a document.
-- **Task categories** group capabilities and skills around the kind of objective a user has.
-- **Skills** provide procedural guidance that helps a model use capabilities well.
-- **Plugins** contribute capabilities, categories, file handlers, skills, enrichers and more — each in its own repository.
-
-## 3. A minimal runtime
-
-The runtime is a library. A host creates it for a project directory and exposes it over MCP:
-
-```csharp
-using AIO.Core;
-using AIO.Core.Mcp;
-
-var runtime = await AioRuntime.CreateAsync(Environment.CurrentDirectory);
-var server = new McpServer(runtime);
-
-await server.RunAsync(Console.In, Console.Out);
-
-await runtime.ShutdownAsync();
+```bash
+aio-mcp install ./bin/Release/net10.0 --grant --trust
 ```
 
-From there, any MCP-compatible client can initialise a session, discover capabilities and execute them through the compact core tool surface.
+See [Building Plugins]({{ '/plugins/' | relative_url }}) for a complete walkthrough.
 
-## 4. Keep exploring
+## Connect a client
 
-<div class="next-links">
-  <a class="next-link" href="{{ '/concepts/' | relative_url }}">
-    <strong>Core Concepts →</strong>
-    <span>Capabilities, categories, skills, execution and enrichment.</span>
-  </a>
-  <a class="next-link" href="{{ '/plugins/' | relative_url }}">
-    <strong>Plugin Guide →</strong>
-    <span>Create your first plugin with AIO.Sdk.</span>
-  </a>
-  <a class="next-link" href="https://github.com/aio-mcp/core" target="_blank" rel="noopener">
-    <strong>Source Code →</strong>
-    <span>Browse the runtime and SDK on GitHub.</span>
-  </a>
-</div>
+The [installation guide]({{ '/install/' | relative_url }}) has configuration examples for opencode, Claude Code, Claude Desktop, Codex CLI, Cursor and VS Code.
+
+## What happens at runtime
+
+- The CLI discovers plugins in `~/.aiomcp/extensions/` and loads compatible ones.
+- If a project contains `aio.config`, project settings and plugin enablement are read from it automatically.
+- The MCP client connects and sees a compact set of discovery and execution tools.
+- The model discovers capabilities through task categories, loads relevant skills, and executes capabilities by id.
+- Plugins can enrich results produced by other plugins.
+
+## Next steps
+
+- [Installation]({{ '/install/' | relative_url }}) — connect the CLI to your MCP client.
+- [Core Concepts]({{ '/concepts/' | relative_url }}) — capabilities, categories, skills, execution and enrichment.
+- [Building Plugins]({{ '/plugins/' | relative_url }}) — create your first plugin.
+- [Plugin Recipes]({{ '/plugins/recipes/' | relative_url }}) — copy-paste examples for every SDK extension point.

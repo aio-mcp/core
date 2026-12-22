@@ -1,26 +1,21 @@
 ---
-layout: page
+layout: doc
 title: Core Concepts
 description: Learn the main ideas behind AIO MCP — capabilities, categories, skills, execution, enrichment and project intelligence.
 permalink: /concepts/
-container_class: page-narrow content
 ---
 
-<p class="eyebrow">Core Concepts</p>
+# Core Concepts
 
-# The ideas behind the platform
-
-<p class="lead">
-AIO MCP is built around a small set of ideas that let independent plugins feel like one coherent product.
-</p>
+AIO MCP is built around a small set of ideas that let independent plugins work as one platform.
 
 ## Capabilities
 
-A capability describes something the platform can accomplish — an outcome, not an implementation detail. Examples include *analyse a codebase*, *identify affected functions*, *compare datasets* or *inspect a document*. Capabilities declare metadata such as tags, task categories, input and output types, and required permissions so they can be discovered reliably.
+A capability describes something the platform can do — an outcome, not an implementation detail. Examples include *analyse a codebase*, *identify affected functions*, *compare datasets* or *inspect a document*. Capabilities declare metadata such as tags, task categories, input and output types, and required permissions.
 
 ## Task categories
 
-Task categories are how a model finds its way. Instead of searching every available tool, it starts with the kind of task it is trying to complete — such as *code review*, *data file processing* or *project planning*. Multiple plugins can contribute to the same category, and the platform presents a single, aggregated view.
+Task categories are how a model finds its way. Instead of searching every available tool, it starts with the kind of task it is trying to complete — such as *code review*, *data file processing* or *project planning*. Multiple plugins can contribute to the same category, and the platform presents one aggregated view.
 
 ## Skills
 
@@ -28,35 +23,26 @@ Capabilities describe **what** the platform can do. Skills describe **how and wh
 
 ## File types and handlers
 
-Plugins declare the file formats they understand — by extension, MIME type and content signature. File handling is never restricted to a fixed list: a plugin can introduce a brand-new format, and multiple plugins can contribute different handlers for the same format.
+Plugins declare the file formats they understand by extension, MIME type and content signature. File handling is not restricted to a fixed list: a plugin can add a new format, and multiple plugins can contribute different handlers for the same format.
 
 ## Execution and composition
 
-The execution engine coordinates single or multi-step work. Capabilities can call other capabilities, share intermediate results by reference, run under a timeout, report progress, be cancelled and be inspected later. Every execution has a traceable record with status, timing, permissions and a full timeline.
+The execution engine coordinates single or multi-step work. Capabilities can call other capabilities, share intermediate results by reference, run under a timeout, report progress, be cancelled and be inspected later. Each execution keeps a traceable record with status, timing, permissions and a timeline.
 
 ## Result enrichment
 
-One of the platform's defining features: plugins can enrich results they did not produce. A security plugin, a quality plugin and a testing plugin can each add findings to the same review context. Original results are preserved, every contribution keeps its origin, and conflicting findings are shown explicitly rather than silently overwritten.
+Plugins can enrich results they did not produce. For example, security, quality and testing plugins can each add findings to the same review context. Original results are preserved, each contribution keeps its origin, and conflicting findings are shown explicitly rather than overwritten.
 
 ## Project intelligence
 
-AIO MCP understands the project it is operating in: structure, languages, frameworks, dependencies, build systems, tests, version control and project conventions. That shared context is cached, incrementally updated and made available to every plugin.
+AIO MCP understands the project it is operating in: structure, languages, frameworks, dependencies, build systems, tests, version control and project conventions. That context is cached, updated incrementally and shared with plugins.
 
 ## Permissions and trust
 
-Capabilities declare the permissions they need, such as filesystem read, Git access or process execution. Global policy grants permissions, project policy can restrict them further, and plugins never receive access they did not declare. Skills from trusted plugins are clearly distinguished from untrusted content.
+Capabilities declare the permissions they need, such as filesystem read, Git access or process execution. Global policy grants permissions, project policy can restrict them further, and plugins do not receive access they did not declare. Skills from trusted plugins are distinguished from untrusted content.
 
-<div class="next-links">
-  <a class="next-link" href="{{ '/getting-started/' | relative_url }}">
-    <strong>Getting Started →</strong>
-    <span>Install the packages and run the runtime.</span>
-  </a>
-  <a class="next-link" href="{{ '/plugins/' | relative_url }}">
-    <strong>Plugin Guide →</strong>
-    <span>Turn these concepts into your own plugin.</span>
-  </a>
-  <a class="next-link" href="https://www.nuget.org/packages/AIO.Core" target="_blank" rel="noopener">
-    <strong>AIO.Core on NuGet →</strong>
-    <span>Get the runtime package.</span>
-  </a>
-</div>
+## Next steps
+
+- [Installation]({{ '/install/' | relative_url }}) — connect AIO MCP to your MCP client.
+- [Getting Started]({{ '/getting-started/' | relative_url }}) — packages and a minimal host.
+- [Building Plugins]({{ '/plugins/' | relative_url }}) — use these concepts in a plugin.

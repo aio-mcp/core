@@ -1,0 +1,41 @@
+---
+layout: default
+---
+<div class="container docs-layout">
+  <aside class="sidebar" aria-label="Documentation navigation">
+    <div class="sidebar-group">
+      <div class="sidebar-heading">Overview</div>
+      <a href="{{ '/' | relative_url }}" {% if page.url == "/" %}class="active" aria-current="page"{% endif %}>Introduction</a>
+      <a href="{{ '/install/' | relative_url }}" {% if page.url == "/install/" %}class="active" aria-current="page"{% endif %}>Installation</a>
+    </div>
+
+    <div class="sidebar-group">
+      <div class="sidebar-heading">Guides</div>
+      <a href="{{ '/getting-started/' | relative_url }}" {% if page.url == "/getting-started/" %}class="active" aria-current="page"{% endif %}>Getting Started</a>
+      <a href="{{ '/concepts/' | relative_url }}" {% if page.url == "/concepts/" %}class="active" aria-current="page"{% endif %}>Core Concepts</a>
+      <a href="{{ '/plugins/' | relative_url }}" {% if page.url == "/plugins/" %}class="active" aria-current="page"{% endif %}>Building Plugins</a>
+      <a href="{{ '/plugins/recipes/' | relative_url }}" {% if page.url == "/plugins/recipes/" %}class="active" aria-current="page"{% endif %}>Plugin Recipes</a>
+    </div>
+
+    <div class="sidebar-group">
+      <div class="sidebar-heading">Harnesses</div>
+      <a href="{{ '/install/#opencode' | relative_url }}">opencode</a>
+      <a href="{{ '/install/#claude-code' | relative_url }}">Claude Code</a>
+      <a href="{{ '/install/#claude-desktop' | relative_url }}">Claude Desktop</a>
+      <a href="{{ '/install/#codex-cli' | relative_url }}">Codex CLI</a>
+      <a href="{{ '/install/#cursor' | relative_url }}">Cursor</a>
+      <a href="{{ '/install/#vs-code' | relative_url }}">VS Code</a>
+    </div>
+
+    <div class="sidebar-group">
+      <div class="sidebar-heading">Links</div>
+      <a href="https://www.nuget.org/packages/AIO.Core" target="_blank" rel="noopener">AIO.Core on NuGet ↗</a>
+      <a href="https://www.nuget.org/packages/AIO.Sdk" target="_blank" rel="noopener">AIO.Sdk on NuGet ↗</a>
+      <a href="https://github.com/aio-mcp/core" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </aside>
+
+  <article class="docs-content">
+    {{ content }}
+  </article>
+</div>

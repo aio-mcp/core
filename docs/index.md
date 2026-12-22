@@ -1,156 +1,94 @@
 ---
-layout: default
-title: Home
-description: AIO MCP is a modular capability platform for the Model Context Protocol. Plugins contribute capabilities, knowledge and analytical engines through one coherent runtime.
+layout: doc
+title: Introduction
+description: AIO MCP is a command-line MCP server and plugin platform. The aio-mcp CLI exposes capabilities contributed by plugins through a compact MCP interface.
 permalink: /
 ---
 
-<section class="hero">
-  <div class="container hero-grid">
-    <div>
-      <p class="eyebrow">AIO MCP / Model Context Protocol</p>
-      <h1><span class="gradient-text">Capability infrastructure</span> for the Model Context Protocol.</h1>
-      <p class="lead">
-        One coherent runtime where independent plugins contribute capabilities, procedural knowledge,
-        file handlers and analytical engines — and every MCP-compatible model can use them with precision.
-      </p>
-      <div class="hero-actions">
-        <a class="btn btn-primary" href="{{ '/getting-started/' | relative_url }}">Get started</a>
-        <a class="btn btn-secondary" href="{{ '/concepts/' | relative_url }}">Explore concepts</a>
-      </div>
-      <div class="hero-meta" aria-label="Platform highlights">
-        <span class="meta-chip"><span class="dot"></span>.NET 10</span>
-        <span class="meta-chip">MCP native</span>
-        <span class="meta-chip">Plugin-first</span>
-        <span class="meta-chip">Deterministic</span>
-      </div>
-    </div>
+# AIO MCP
 
-    <div class="terminal" aria-hidden="true">
-      <div class="terminal-bar">
-        <span></span><span></span><span></span>
-        <span class="terminal-title">aio-mcp / session</span>
-      </div>
-      <pre class="terminal-body"><span class="prompt">›</span> <span class="path">review my code</span>
+AIO MCP is a command-line platform for the [Model Context Protocol](https://modelcontextprotocol.io/).
 
-<span class="dim"># resolving task category</span>
-<span class="out">software.code-review</span>
+The `aio-mcp` CLI runs an MCP server over stdio. It discovers capabilities contributed by plugins, lets a model find what it needs through task categories, executes deterministic operations, and returns structured results. Other plugins can enrich those results.
 
-<span class="dim"># executing deterministic capabilities</span>
-<span class="out">git.get_changes</span>            <span class="dim">→ 3 changed files</span>
-<span class="out">code.identify_affected</span>      <span class="dim">→ 5 symbols · 3 callers</span>
-<span class="out">code.review_context</span>         <span class="dim">→ focused evidence</span>
+## Install
 
-<span class="dim"># enriching from independent plugins</span>
-<span class="warn">security.added-line-findings</span>
-<span class="warn">quality.added-line-findings</span>
+```bash
+dotnet tool install --global AIO.Core
+```
 
-<span class="ok">✓</span> evidence ready for the model</pre>
-    </div>
-  </div>
-</section>
+This installs the `aio-mcp` command. Plugin authors build against the `AIO.Sdk` package:
 
-<div class="container">
-  <section class="section">
-    <div class="section-head">
-      <p class="eyebrow">Why AIO MCP</p>
-      <h2>A platform, not another tool list.</h2>
-      <p>Small MCP clients gain sophisticated abilities. The model stays focused on interpretation, decisions and judgement.</p>
-    </div>
+```bash
+dotnet add package AIO.Sdk
+```
 
-    <div class="feature-grid">
-      <article class="feature-cell">
-        <span class="feature-index">01 / DISCOVERY</span>
-        <h3>Progressive discovery</h3>
-        <p>Models see compact summaries first and pull detailed schemas only when a capability is actually needed.</p>
-      </article>
-      <article class="feature-cell">
-        <span class="feature-index">02 / EXECUTION</span>
-        <h3>Deterministic by design</h3>
-        <p>Parsing, diffing, hashing, calculations and analysis run in specialised engines — never guessed by the model.</p>
-      </article>
-      <article class="feature-cell">
-        <span class="feature-index">03 / COMPOSITION</span>
-        <h3>Capabilities that chain</h3>
-        <p>Work from different plugins composes through a shared execution context and reusable intermediate results.</p>
-      </article>
-      <article class="feature-cell">
-        <span class="feature-index">04 / ENRICHMENT</span>
-        <h3>Results that keep improving</h3>
-        <p>Independent plugins add findings to results they did not produce. Provenance is preserved and conflicts stay visible.</p>
-      </article>
-      <article class="feature-cell">
-        <span class="feature-index">05 / CONTEXT</span>
-        <h3>Project-aware</h3>
-        <p>Structure, languages, dependencies, tests and conventions are understood once and shared across every task.</p>
-      </article>
-      <article class="feature-cell">
-        <span class="feature-index">06 / EXTENSIBILITY</span>
-        <h3>Any domain, one core</h3>
-        <p>Software, data, documents, research, mathematics, CAD — new domains arrive as plugins, never core changes.</p>
-      </article>
-    </div>
-  </section>
+## Packages
 
-  <section class="section">
-    <div class="section-head">
-      <p class="eyebrow">From intent to evidence</p>
-      <h2>Four movements, one quiet flow.</h2>
-    </div>
+| Package | Type | Description |
+|---|---|---|
+| [AIO.Core](https://www.nuget.org/packages/AIO.Core) | .NET tool | The `aio-mcp` CLI and runtime: configuration, plugin loading, registries, execution, enrichment, project context and MCP handling. |
+| [AIO.Sdk](https://www.nuget.org/packages/AIO.Sdk) | Library | The plugin contract: capabilities, categories, file handlers, skills, enrichers, context providers, tools and resources. |
 
-    <div class="step-grid">
-      <article class="step">
-        <span class="step-num">1</span>
-        <h3>Describe the objective</h3>
-        <p>The user or model explains the outcome in natural language. No tool names required.</p>
-      </article>
-      <article class="step">
-        <span class="step-num">2</span>
-        <h3>Discover what matters</h3>
-        <p>AIO MCP resolves relevant task categories and surfaces only the matching capabilities and skills.</p>
-      </article>
-      <article class="step">
-        <span class="step-num">3</span>
-        <h3>Compose and execute</h3>
-        <p>Specialised engines cooperate through a shared execution context, safely and deterministically.</p>
-      </article>
-      <article class="step">
-        <span class="step-num">4</span>
-        <h3>Receive structured evidence</h3>
-        <p>Results arrive with traceable enrichments, clear provenance and references for large artefacts.</p>
-      </article>
-    </div>
-  </section>
+## Install in your harness
 
-  <section class="section">
-    <div class="section-head">
-      <p class="eyebrow">Built for every domain</p>
-      <h2>The core stays small. The ecosystem grows.</h2>
-      <p>Plugins live in their own repositories and introduce entirely new fields of work without touching the runtime.</p>
-    </div>
-    <div class="pill-row">
-      <span class="pill">software engineering</span>
-      <span class="pill">code review</span>
-      <span class="pill">data analysis</span>
-      <span class="pill">machine learning</span>
-      <span class="pill">documents</span>
-      <span class="pill">research</span>
-      <span class="pill">project management</span>
-      <span class="pill">mathematics</span>
-      <span class="pill">physics</span>
-      <span class="pill">CAD &amp; geometry</span>
-      <span class="pill">workflow automation</span>
-    </div>
-  </section>
+See the [installation guide]({{ '/install/' | relative_url }}) for full setup, or jump to a client:
 
-  <section class="cta-band">
-    <div>
-      <h2>Build with capabilities, not tool sprawl.</h2>
-      <p>Install the runtime and plugin SDK from NuGet, then shape the ecosystem from your own repository.</p>
-    </div>
-    <div class="hero-actions">
-      <a class="btn btn-primary" href="{{ '/getting-started/' | relative_url }}">Getting Started</a>
-      <a class="btn btn-secondary" href="{{ '/plugins/' | relative_url }}">Plugin Guide</a>
-    </div>
-  </section>
+<div class="link-list">
+  <a class="link-row" href="{{ '/install/#opencode' | relative_url }}">
+    <span class="link-row-title">opencode</span>
+    <span class="link-row-desc">opencode.jsonc / CLI</span>
+  </a>
+  <a class="link-row" href="{{ '/install/#claude-code' | relative_url }}">
+    <span class="link-row-title">Claude Code</span>
+    <span class="link-row-desc">.mcp.json / claude mcp add</span>
+  </a>
+  <a class="link-row" href="{{ '/install/#claude-desktop' | relative_url }}">
+    <span class="link-row-title">Claude Desktop</span>
+    <span class="link-row-desc">claude_desktop_config.json</span>
+  </a>
+  <a class="link-row" href="{{ '/install/#codex-cli' | relative_url }}">
+    <span class="link-row-title">Codex CLI</span>
+    <span class="link-row-desc">~/.codex/config.toml</span>
+  </a>
+  <a class="link-row" href="{{ '/install/#cursor' | relative_url }}">
+    <span class="link-row-title">Cursor</span>
+    <span class="link-row-desc">.cursor/mcp.json</span>
+  </a>
+  <a class="link-row" href="{{ '/install/#vs-code' | relative_url }}">
+    <span class="link-row-title">VS Code</span>
+    <span class="link-row-desc">.vscode/mcp.json</span>
+  </a>
 </div>
+
+## Documentation
+
+<div class="link-list">
+  <a class="link-row" href="{{ '/install/' | relative_url }}">
+    <span class="link-row-title">Installation</span>
+    <span class="link-row-desc">Install the CLI and configure your MCP client.</span>
+  </a>
+  <a class="link-row" href="{{ '/getting-started/' | relative_url }}">
+    <span class="link-row-title">Getting Started</span>
+    <span class="link-row-desc">The CLI, the SDK and what happens at runtime.</span>
+  </a>
+  <a class="link-row" href="{{ '/concepts/' | relative_url }}">
+    <span class="link-row-title">Core Concepts</span>
+    <span class="link-row-desc">Capabilities, categories, skills, execution and enrichment.</span>
+  </a>
+  <a class="link-row" href="{{ '/plugins/' | relative_url }}">
+    <span class="link-row-title">Building Plugins</span>
+    <span class="link-row-desc">Create a plugin, add a manifest and install it locally.</span>
+  </a>
+  <a class="link-row" href="{{ '/plugins/recipes/' | relative_url }}">
+    <span class="link-row-title">Plugin Recipes</span>
+    <span class="link-row-desc">Examples for capabilities, file handlers, skills, enrichers, tools and more.</span>
+  </a>
+</div>
+
+## How it works
+
+1. A user or model describes the task.
+2. AIO MCP identifies relevant task categories and exposes matching capabilities and skills.
+3. Deterministic capabilities run, optionally chaining other capabilities and sharing intermediate results.
+4. Other plugins can enrich the result. The model receives structured evidence with provenance.

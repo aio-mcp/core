@@ -1,102 +1,83 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/aio-mcp/core/main/docs/assets/images/logo.svg" width="460" alt="AIO MCP" />
+<img src="https://raw.githubusercontent.com/aio-mcp/core/main/docs/assets/images/logo.svg" width="400" alt="AIO MCP" />
 
 ### All-in-One Model Context Protocol Platform
-
-**Give any MCP-compatible model a universe of capabilities — without drowning it in tools.**
 
 [![Build](https://github.com/aio-mcp/core/actions/workflows/ci.yml/badge.svg)](https://github.com/aio-mcp/core/actions/workflows/ci.yml)
 [![NuGet AIO.Core](https://img.shields.io/nuget/v/AIO.Core?label=AIO.Core&logo=nuget&color=004880)](https://www.nuget.org/packages/AIO.Core)
 [![NuGet AIO.Sdk](https://img.shields.io/nuget/v/AIO.Sdk?label=AIO.Sdk&logo=nuget&color=004880)](https://www.nuget.org/packages/AIO.Sdk)
-[![Downloads](https://img.shields.io/nuget/dt/AIO.Core?label=downloads&logo=nuget&color=004880)](https://www.nuget.org/packages/AIO.Core)
 [![Docs](https://img.shields.io/badge/docs-aio--mcp.github.io%2Fcore-0f766e?logo=readthedocs&logoColor=white)](https://aio-mcp.github.io/core/)
 [![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
-[![MCP](https://img.shields.io/badge/protocol-MCP-6d28d9)](https://modelcontextprotocol.io/)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/aio-mcp/core/pulls)
 
-[Documentation](https://aio-mcp.github.io/core/) · [Getting Started](https://aio-mcp.github.io/core/getting-started/) · [Plugin Guide](https://aio-mcp.github.io/core/plugins/)
+[Documentation](https://aio-mcp.github.io/core/) · [Installation](https://aio-mcp.github.io/core/install/) · [Getting Started](https://aio-mcp.github.io/core/getting-started/) · [Plugins](https://aio-mcp.github.io/core/plugins/)
 
 </div>
 
 ---
 
-## What is AIO MCP?
+AIO MCP is a command-line platform for the [Model Context Protocol](https://modelcontextprotocol.io/).
 
-**AIO MCP** is a modular capability platform for the **Model Context Protocol**.
+The `aio-mcp` CLI runs an MCP server over stdio. It discovers capabilities contributed by plugins, lets a model find what it needs through task categories, executes deterministic operations, and returns structured results. Other plugins can enrich those results.
 
-Instead of exposing a giant list of one-off tools, AIO MCP lets independently built plugins contribute rich capabilities, domain knowledge, file handlers and analytical engines through one coherent runtime. A model describes what it wants to achieve, discovers only the capabilities that matter, and receives structured, traceable evidence back.
-
-The result is a platform that grows with every plugin — and makes even modest models dramatically more capable.
-
-> **The model brings intent and judgement. AIO MCP brings capabilities, context and evidence.**
-
-## Why it feels different
-
-| | |
-|---|---|
-| 🔎 **Progressive discovery** | Models see compact summaries first and request full detail only when needed. No more overwhelming tool lists. |
-| ⚙️ **Deterministic execution** | Parsing, diffing, hashing, calculations and analysis run in specialised engines — not in the model's head. |
-| 🧩 **Composable by design** | Capabilities from different plugins chain together through a shared execution context and reusable intermediate results. |
-| ✨ **Results that get richer** | Independent plugins can enrich the output of other plugins, with every contribution clearly attributed and conflicts surfaced explicitly. |
-| 🗂️ **Project-aware** | AIO MCP understands the project it is working in — its structure, languages, dependencies, tests, conventions and changes. |
-| 🪶 **Context-efficient** | Large results are kept by reference, discovery is paginated, and skills load only when relevant. |
-| 🔐 **Safe by default** | Explicit permissions, trusted publishing of extensions, and isolated plugin storage keep the platform predictable. |
-| 🌍 **Not just for code** | Software engineering, data science, documents, research, project management, mathematics, CAD — new domains need no core changes. |
-
-## A glimpse of the experience
-
-```
-You:    "Review my code."
-
-AIO MCP discovers  →  Git changes
-                      changed symbols & affected callers
-                      focused surrounding context
-                      security & quality findings from other plugins
-                      the right review skill
-
-Model:  Reads the evidence, applies judgement, and writes a clear review.
-```
-
-## What's in this repository
-
-| Package | What it gives you |
-|---|---|
-| **AIO.Core** | The runtime that powers the platform: configuration and storage, plugin lifecycle, capability discovery, execution orchestration, enrichment, project intelligence and MCP handling. |
-| **AIO.Sdk** | The public contract for building plugins: capabilities, categories, file handlers, skills, enrichers, context providers, tools and resources. |
-
-> **Plugins live in their own repositories.** The core stays small and stable while the ecosystem grows independently.
-
-## Built for every domain
-
-`Software engineering` · `Code review` · `Data analysis` · `Machine learning` · `Documents` · `Research` · `Project management` · `Mathematics` · `Physics` · `CAD & geometry` · `Workflow automation`
-
-## Getting started
-
-Install the runtime and/or the plugin SDK from NuGet:
+## Install the CLI
 
 ```bash
-# The AIO MCP runtime
-dotnet add package AIO.Core
+dotnet tool install --global AIO.Core
+```
 
-# Build your own plugin
+This installs the `aio-mcp` command:
+
+```bash
+aio-mcp --version
+```
+
+Then configure it in your MCP client. Guides are available for:
+
+- [opencode](https://aio-mcp.github.io/core/install/#opencode)
+- [Claude Code](https://aio-mcp.github.io/core/install/#claude-code)
+- [Claude Desktop](https://aio-mcp.github.io/core/install/#claude-desktop)
+- [Codex CLI](https://aio-mcp.github.io/core/install/#codex-cli)
+- [Cursor](https://aio-mcp.github.io/core/install/#cursor)
+- [VS Code](https://aio-mcp.github.io/core/install/#vs-code)
+
+## Packages
+
+| Package | Type | Description |
+|---|---|---|
+| [**AIO.Core**](https://www.nuget.org/packages/AIO.Core) | .NET tool | The `aio-mcp` command-line MCP server and runtime. |
+| [**AIO.Sdk**](https://www.nuget.org/packages/AIO.Sdk) | Library | The plugin contract used to build plugins. |
+
+Plugin authors reference the SDK library:
+
+```bash
 dotnet add package AIO.Sdk
 ```
 
-Then head to the **[documentation](https://aio-mcp.github.io/core/)** to explore the concepts, start building, or write your first plugin.
+Plugins live in their own repositories. This repository contains the CLI/runtime and the plugin SDK.
+
+## What it does
+
+- **Progressive discovery** — models see compact capability summaries first and request details only when needed.
+- **Deterministic execution** — parsing, diffing, hashing and analysis run in specialised engines rather than in the model.
+- **Composition** — capabilities can invoke other capabilities and share intermediate results.
+- **Result enrichment** — plugins can add findings to results they did not produce, with provenance preserved.
+- **Project context** — project structure, languages, dependencies and tests are shared across capabilities.
+- **Permissions** — capabilities declare what access they need, and policy decides what is granted.
+
+## Build a plugin
+
+The [plugin guide](https://aio-mcp.github.io/core/plugins/) walks through creating a plugin project, adding a manifest and installing it locally. The [plugin recipes](https://aio-mcp.github.io/core/plugins/recipes/) page shows working examples for capabilities, file handlers, skills, enrichers, context providers, tools, resources and capability composition.
 
 ## Documentation
 
-- **[Getting Started](https://aio-mcp.github.io/core/getting-started/)** — packages, setup and your first steps
-- **[Core Concepts](https://aio-mcp.github.io/core/concepts/)** — capabilities, skills, execution, enrichment and more
-- **[Building Plugins](https://aio-mcp.github.io/core/plugins/)** — extend the platform with your own domain
+- [Introduction](https://aio-mcp.github.io/core/)
+- [Installation](https://aio-mcp.github.io/core/install/)
+- [Getting Started](https://aio-mcp.github.io/core/getting-started/)
+- [Core Concepts](https://aio-mcp.github.io/core/concepts/)
+- [Building Plugins](https://aio-mcp.github.io/core/plugins/)
+- [Plugin Recipes](https://aio-mcp.github.io/core/plugins/recipes/)
 
 ## Contributing
 
-Ideas, issues and pull requests are welcome. New functionality should generally arrive as a plugin in its own repository; changes here should keep the core runtime and SDK clean, stable and domain-agnostic.
-
-<div align="center">
-
-**Built with .NET 10 · MCP ready · Extensible by design**
-
-</div>
+Issues and pull requests are welcome. New functionality should generally be contributed as a plugin in its own repository; changes here should keep the CLI/runtime and SDK small and domain-agnostic.
