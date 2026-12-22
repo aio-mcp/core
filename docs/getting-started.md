@@ -55,6 +55,7 @@ The [installation guide]({{ '/install/' | relative_url }}) has configuration exa
 - The MCP client connects and sees a compact set of discovery and execution tools.
 - The model discovers capabilities through task categories, loads relevant skills, and executes capabilities by id.
 - Plugins can enrich results produced by other plugins.
+- Plugins can publish and subscribe to events on the shared event bus (`IPluginContext.Events`).
 
 ## Next steps
 
@@ -62,3 +63,4 @@ The [installation guide]({{ '/install/' | relative_url }}) has configuration exa
 - [Core Concepts]({{ '/concepts/' | relative_url }}) — capabilities, categories, skills, execution and enrichment.
 - [Building Plugins]({{ '/plugins/' | relative_url }}) — create your first plugin.
 - [Plugin Recipes]({{ '/plugins/recipes/' | relative_url }}) — copy-paste examples for every SDK extension point.
+- [Event Bus]({{ '/events/' | relative_url }}) — publish and subscribe to events between plugins.

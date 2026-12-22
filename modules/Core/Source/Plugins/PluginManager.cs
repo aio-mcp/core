@@ -6,6 +6,7 @@ using AIO.Core.Logging;
 using AIO.Core.Registries;
 using AIO.Core.Utilities;
 using AIO.Sdk;
+using AIO.Sdk.Eventing;
 using AIO.Sdk.Execution;
 
 namespace AIO.Core.Plugins
@@ -196,6 +197,11 @@ namespace AIO.Core.Plugins
         private readonly AioLogger _logger;
 
         /// <summary>
+        /// The shared event bus exposed to plugins and used for host lifecycle notifications.
+        /// </summary>
+        private readonly IEventBus _eventBus;
+
+        /// <summary>
         /// The map of plugin identifier to loaded plugin state, compared case-insensitively.
         /// </summary>
         private readonly Dictionary<string, LoadedPlugin> _plugins = new(StringComparer.OrdinalIgnoreCase);
@@ -225,6 +231,7 @@ namespace AIO.Core.Plugins
         /// <param name="registries">The platform registries that receive plugin contributions.</param>
         /// <param name="project">The project context exposed to plugin instances.</param>
         /// <param name="logger">The host logger used for plugin diagnostics.</param>
+        /// <param name="eventBus">The shared event bus exposed through plugin contexts; defaults to <see cref="AioEventBus.Shared"/>.</param>
         /// <remarks>
         /// The runtime configuration is read from <paramref name="globalConfig"/> once at construction.
         /// </remarks>
@@ -241,7 +248,8 @@ namespace AIO.Core.Plugins
             PermissionPolicy permissions,
             PlatformRegistries registries,
             ProjectContext project,
-            AioLogger logger)
+            AioLogger logger,
+            IEventBus? eventBus = null)
         {
             _storage = storage;
             _globalConfig = globalConfig;
@@ -251,7 +259,13 @@ namespace AIO.Core.Plugins
             _registries = registries;
             _project = project;
             _logger = logger;
+            _eventBus = eventBus ?? AioEventBus.Shared;
         }
+
+        /// <summary>
+        /// Gets the shared event bus exposed to every loaded plugin.
+        /// </summary>
+        public IEventBus Events => _eventBus;
 
         /// <summary>
         /// Gets a snapshot of all discovered plugins sorted by plugin identifier.
@@ -738,6 +752,7 @@ namespace AIO.Core.Plugins
                 {
                     MarkFailed(entry, "plugin_contribution_invalid", string.Join(" ", validationErrors));
                     AddDiagnostic(new AioDiagnostic("error", "plugin_contribution_invalid", entry.Error!, id));
+                    await PublishLifecycleAsync(entry, "failed", cancellationToken, entry.ErrorCode, entry.Error);
                     await CleanupFailedAsync(entry, instance, context, loadContext, deactivate: false);
                     return;
                 }
@@ -745,7 +760,7 @@ namespace AIO.Core.Plugins
                 // Build merged configuration and isolated storage for the plugin context.
                 var configuration = BuildConfiguration(id);
                 var storage = new PluginStorage(_storage.GetPluginStoragePath(id));
-                context = new PluginContextImpl(id, storage, _logger.ForPlugin(id), _project, configuration, _permissions);
+                context = new PluginContextImpl(id, storage, _logger.ForPlugin(id), _project, configuration, _permissions, _eventBus);
 
                 // Evaluate the declared permissions against the permission policy.
                 entry.ManifestPermissions = _permissions.Evaluate(id, [entry.DeclaredPermissions], [entry.DeclaredPermissions]);
@@ -792,6 +807,7 @@ namespace AIO.Core.Plugins
                     $"({builder.Capabilities.Count} capabilities, {builder.Skills.Count} skills, " +
                     $"{builder.FileTypes.Count} file types, {builder.Enrichers.Count} enrichers).",
                     pluginId: id);
+                await PublishLifecycleAsync(entry, "activated", cancellationToken);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -801,6 +817,47 @@ namespace AIO.Core.Plugins
                     $"Plugin '{id}' failed to load: {ex.GetType().Name}: {ex.Message}", id));
                 _logger.Log(AioLogLevel.Error, $"Plugin '{id}' failed to load.", ex, id);
                 await CleanupFailedAsync(entry, instance, context, loadContext, deactivate: lifecycleInitialized);
+                await PublishLifecycleAsync(entry, "failed", CancellationToken.None, entry.ErrorCode, entry.Error);
+            }
+        }
+
+        /// <summary>
+        /// Publishes a generic plugin lifecycle notification to subscribers on the shared event bus.
+        /// </summary>
+        /// <param name="entry">The plugin whose lifecycle changed.</param>
+        /// <param name="status">The lifecycle status: activated, deactivated, installed, or failed.</param>
+        /// <param name="cancellationToken">A token that cancels publication.</param>
+        /// <param name="errorCode">An optional machine-readable error code.</param>
+        /// <param name="error">An optional human-readable error.</param>
+        /// <returns>A task that completes once delivery has been attempted.</returns>
+        /// <remarks>
+        /// Subscriber failures are logged and swallowed so a faulty subscriber cannot prevent plugin
+        /// activation, deactivation or cleanup.
+        /// </remarks>
+        private async Task PublishLifecycleAsync(
+            LoadedPlugin entry,
+            string status,
+            CancellationToken cancellationToken,
+            string? errorCode = null,
+            string? error = null)
+        {
+            try
+            {
+                await _eventBus.PublishAsync(new PluginLifecycleEvent
+                {
+                    SourcePluginId = "aio-mcp",
+                    PluginId = entry.Manifest.Id,
+                    PluginVersion = entry.Manifest.Version,
+                    Status = status,
+                    ErrorCode = errorCode,
+                    Error = error
+                }, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.Log(AioLogLevel.Warning,
+                    $"One or more subscribers failed while handling lifecycle event '{status}' for plugin '{entry.Manifest.Id}': {ex.Message}",
+                    pluginId: entry.Manifest.Id);
             }
         }
 
@@ -985,8 +1042,9 @@ namespace AIO.Core.Plugins
                     }
                 }
 
-                // Mark deactivated and drop references regardless of deactivation outcome.
+                // Mark deactivated, notify subscribers, then drop references regardless of outcome.
                 plugin.State = PluginState.Deactivated;
+                await PublishLifecycleAsync(plugin, "deactivated", CancellationToken.None);
                 plugin.Instance = null;
                 plugin.Builder = null;
                 plugin.Context = null;
@@ -1343,6 +1401,7 @@ namespace AIO.Core.Plugins
         /// <param name="project">The project context shared with core services.</param>
         /// <param name="configuration">The merged configuration element for the plugin.</param>
         /// <param name="permissions">The permission policy used to evaluate effective plugin permissions.</param>
+        /// <param name="events">The shared event bus exposed to the plugin.</param>
         /// <remarks>
         /// The configuration passed to the constructor is cloned so later mutations of the source
         /// element cannot affect the plugin, and each read of <see cref="Configuration"/> returns a fresh clone.
@@ -1350,7 +1409,7 @@ namespace AIO.Core.Plugins
         /// <example>
         /// <code>
         /// IPluginContext context = new PluginContextImpl(
-        ///     "demo.plugin", storage, logger, project, configuration, permissions);
+        ///     "demo.plugin", storage, logger, project, configuration, permissions, AioEventBus.Shared);
         /// bool allowed = context.HasPermission(AioPermission.Network);
         /// </code>
         /// </example>
@@ -1360,7 +1419,8 @@ namespace AIO.Core.Plugins
             IPluginLogger logger,
             IProjectContext project,
             JsonElement configuration,
-            PermissionPolicy permissions) : IPluginContext
+            PermissionPolicy permissions,
+            IEventBus events) : IPluginContext
         {
             /// <summary>
             /// Holds the privately owned clone of the plugin configuration element.
@@ -1392,6 +1452,11 @@ namespace AIO.Core.Plugins
             /// </summary>
             /// <remarks>Returning a clone prevents plugins from mutating the shared backing element.</remarks>
             public JsonElement Configuration => _configuration.Clone();
+
+            /// <summary>
+            /// Gets the shared event bus for publishing and subscribing to plugin events.
+            /// </summary>
+            public IEventBus Events { get; } = events;
 
             /// <summary>
             /// Determines whether the plugin has been granted the specified permission under the current policy.

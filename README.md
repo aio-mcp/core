@@ -62,6 +62,7 @@ Plugins live in their own repositories. This repository contains the CLI/runtime
 - **Deterministic execution** — parsing, diffing, hashing and analysis run in specialised engines rather than in the model.
 - **Composition** — capabilities can invoke other capabilities and share intermediate results.
 - **Result enrichment** — plugins can add findings to results they did not produce, with provenance preserved.
+- **Event bus** — plugins publish and subscribe to shared events through `IPluginContext.Events`.
 - **Project context** — project structure, languages, dependencies and tests are shared across capabilities.
 - **Permissions** — capabilities declare what access they need, and policy decides what is granted.
 
@@ -77,6 +78,7 @@ The [plugin guide](https://aio-mcp.github.io/core/plugins/) walks through creati
 - [Core Concepts](https://aio-mcp.github.io/core/concepts/)
 - [Building Plugins](https://aio-mcp.github.io/core/plugins/)
 - [Plugin Recipes](https://aio-mcp.github.io/core/plugins/recipes/)
+- [Event Bus](https://aio-mcp.github.io/core/events/)
 
 ## Contributing
 

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using AIO.Sdk.Eventing;
 using AIO.Sdk.Execution;
 
 namespace AIO.Sdk;
@@ -57,6 +58,22 @@ public interface IPluginContext
 
     /// <summary>Effective plugin configuration: global plugin settings deep-merged with project settings.</summary>
     JsonElement Configuration { get; }
+
+    /// <summary>
+    /// Gets the shared, process-wide event bus used by the host and all loaded plugins.
+    /// </summary>
+    /// <remarks>
+    /// The bus is intended for notifications between plugins. Publishing an event delivers it to
+    /// current subscribers; it does not enroll subscribers in an operation or guarantee that their
+    /// work completes before the publisher continues.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// using var subscription = context.Events.Subscribe&lt;ExampleEvent&gt;((evt, ct) =&gt; Task.CompletedTask);
+    /// await context.Events.PublishAsync(new ExampleEvent { SourcePluginId = context.PluginId }, cancellationToken);
+    /// </code>
+    /// </example>
+    IEventBus Events { get; }
 
     bool HasPermission(AioPermission permission);
 }

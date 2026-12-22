@@ -148,9 +148,12 @@ Restart your MCP client, or reconnect the `aio-mcp` server, so the new plugin is
 Implement `IAioPluginLifecycle` when a plugin needs to prepare or release resources:
 
 ```csharp
+using AIO.Sdk.Eventing;
+
 public sealed class AcmePlugin : IAioPlugin, IAioPluginLifecycle
 {
     private IPluginContext? _context;
+    private IDisposable? _subscription;
 
     public void Configure(IPluginBuilder builder)
     {
@@ -161,6 +164,12 @@ public sealed class AcmePlugin : IAioPlugin, IAioPluginLifecycle
     {
         _context = context;
         context.Logger.Info("Acme plugin initialised.");
+
+        _subscription = context.Events.Subscribe<PluginLifecycleEvent>((evt, cancellationToken) =>
+        {
+            context.Logger.Info($"{evt.PluginId} is now {evt.Status}.");
+            return Task.CompletedTask;
+        });
         return Task.CompletedTask;
     }
 
@@ -173,11 +182,16 @@ public sealed class AcmePlugin : IAioPlugin, IAioPluginLifecycle
         }
     }
 
-    public Task DeactivateAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task DeactivateAsync(CancellationToken cancellationToken)
+    {
+        _subscription?.Dispose();
+        _subscription = null;
+        return Task.CompletedTask;
+    }
 }
 ```
 
-Plugin storage is isolated at `~/.aiomcp/plugins/{plugin-id}/`. Use `context.Storage`, `context.Logger`, `context.Configuration` and `context.Project` instead of hard-coded paths.
+Plugin storage is isolated at `~/.aiomcp/plugins/{plugin-id}/`. Use `context.Storage`, `context.Logger`, `context.Configuration`, `context.Project` and `context.Events` instead of hard-coded paths or private buses. See [Event Bus]({{ '/events/' | relative_url }}) for publishing, subscribing, ordering and failure semantics.
 
 ## What next?
 

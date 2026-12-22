@@ -33,6 +33,10 @@ The execution engine coordinates single or multi-step work. Capabilities can cal
 
 Plugins can enrich results they did not produce. For example, security, quality and testing plugins can each add findings to the same review context. Original results are preserved, each contribution keeps its origin, and conflicting findings are shown explicitly rather than overwritten.
 
+## Event bus
+
+Plugins can also notify each other through the shared event bus exposed by the CLI as `IPluginContext.Events`. The host publishes plugin lifecycle events, and plugins publish their own domain events — for example, Code Intelligence publishes a code generation event after modifying source. Events are notifications: enrichment and direct capability calls are used when an operation needs a result. See [Event Bus]({{ '/events/' | relative_url }}).
+
 ## Project intelligence
 
 AIO MCP understands the project it is operating in: structure, languages, frameworks, dependencies, build systems, tests, version control and project conventions. That context is cached, updated incrementally and shared with plugins.
@@ -46,3 +50,4 @@ Capabilities declare the permissions they need, such as filesystem read, Git acc
 - [Installation]({{ '/install/' | relative_url }}) — connect AIO MCP to your MCP client.
 - [Getting Started]({{ '/getting-started/' | relative_url }}) — packages and a minimal host.
 - [Building Plugins]({{ '/plugins/' | relative_url }}) — use these concepts in a plugin.
+- [Event Bus]({{ '/events/' | relative_url }}) — publish and subscribe to events between plugins.

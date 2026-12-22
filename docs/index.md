@@ -28,7 +28,7 @@ dotnet add package AIO.Sdk
 | Package | Type | Description |
 |---|---|---|
 | [AIO.Core](https://www.nuget.org/packages/AIO.Core) | .NET tool | The `aio-mcp` CLI and runtime: configuration, plugin loading, registries, execution, enrichment, project context and MCP handling. |
-| [AIO.Sdk](https://www.nuget.org/packages/AIO.Sdk) | Library | The plugin contract: capabilities, categories, file handlers, skills, enrichers, context providers, tools and resources. |
+| [AIO.Sdk](https://www.nuget.org/packages/AIO.Sdk) | Library | The plugin contract: capabilities, categories, file handlers, skills, enrichers, context providers, tools, resources and the shared event bus. |
 
 ## Install in your harness
 
@@ -84,6 +84,10 @@ See the [installation guide]({{ '/install/' | relative_url }}) for full setup, o
     <span class="link-row-title">Plugin Recipes</span>
     <span class="link-row-desc">Examples for capabilities, file handlers, skills, enrichers, tools and more.</span>
   </a>
+  <a class="link-row" href="{{ '/events/' | relative_url }}">
+    <span class="link-row-title">Event Bus</span>
+    <span class="link-row-desc">Publish and subscribe to events between the host and plugins.</span>
+  </a>
 </div>
 
 ## How it works
@@ -91,4 +95,4 @@ See the [installation guide]({{ '/install/' | relative_url }}) for full setup, o
 1. A user or model describes the task.
 2. AIO MCP identifies relevant task categories and exposes matching capabilities and skills.
 3. Deterministic capabilities run, optionally chaining other capabilities and sharing intermediate results.
-4. Other plugins can enrich the result. The model receives structured evidence with provenance.
+4. Other plugins can enrich the result or publish events about it. The model receives structured evidence with provenance.

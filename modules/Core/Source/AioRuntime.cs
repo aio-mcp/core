@@ -7,6 +7,7 @@ using AIO.Core.Project;
 using AIO.Core.Registries;
 using AIO.Core.Session;
 using AIO.Sdk;
+using AIO.Sdk.Eventing;
 
 namespace AIO.Core
 {
@@ -112,6 +113,16 @@ namespace AIO.Core
         public CoreTools Tools { get; internal set; } = null!;
 
         /// <summary>
+        /// Gets the shared event bus exposed to plugins through <c>IPluginContext.Events</c>.
+        /// </summary>
+        /// <value>The process-wide in-memory event bus.</value>
+        /// <remarks>
+        /// The runtime uses <see cref="AioEventBus.Shared"/> so the host, the CLI and every plugin
+        /// loaded into this process publish and subscribe on the same bus.
+        /// </remarks>
+        public IEventBus EventBus { get; init; } = AioEventBus.Shared;
+
+        /// <summary>
         /// Gets the UTC timestamp at which the runtime finished starting.
         /// </summary>
         /// <value>The startup time recorded during composition.</value>
@@ -169,7 +180,7 @@ namespace AIO.Core
             // Plugin loading must finish before project intelligence, executions and tools are wired,
             // because those components consume the populated registries.
             var plugins = new PluginManager(
-                storage, globalConfig, projectConfig, permissions, registries, project, logger);
+                storage, globalConfig, projectConfig, permissions, registries, project, logger, AioEventBus.Shared);
 
             await plugins.LoadAllAsync(cancellationToken);
 
@@ -194,6 +205,7 @@ namespace AIO.Core
                 ProjectIntelligence = projectIntelligence,
                 Executions = executions,
                 Session = session,
+                EventBus = AioEventBus.Shared,
                 StartedAt = DateTimeOffset.UtcNow
             };
 

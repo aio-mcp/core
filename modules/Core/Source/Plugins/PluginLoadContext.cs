@@ -6,7 +6,9 @@ namespace AIO.Core.Plugins
 {
     /// <summary>
     /// Collectible load context for managed plugin extensions. The SDK assembly is always shared
-    /// with the default context so plugin and host types have identical identity.
+    /// with the default context so plugin and host types have identical identity. Other shared
+    /// contract assemblies whose simple name ends in <c>.Sdk</c> are also unified in the default
+    /// context, so event and contract types crossing plugin boundaries keep one type identity.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -28,6 +30,11 @@ namespace AIO.Core.Plugins
     /// </example>
     internal sealed class PluginLoadContext : AssemblyLoadContext
     {
+        /// <summary>
+        /// Synchronizes first-time loading of shared contract assemblies into the default context.
+        /// </summary>
+        private static readonly object SharedContractGate = new();
+
         /// <summary>
         /// Resolves managed and native dependency paths declared in the plugin's dependency manifest.
         /// </summary>
@@ -61,11 +68,11 @@ namespace AIO.Core.Plugins
         }
 
         /// <summary>
-        /// Loads an assembly requested by a plugin, sharing the SDK assembly with the host.
+        /// Loads an assembly requested by a plugin, sharing the SDK and other contract assemblies with the host.
         /// </summary>
         /// <param name="assemblyName">The identity of the assembly being resolved.</param>
         /// <returns>
-        /// The shared SDK assembly, a plugin-local assembly loaded from disk, or <see langword="null"/>
+        /// The shared contract assembly, a plugin-local assembly loaded from disk, or <see langword="null"/>
         /// to defer resolution to the default context.
         /// </returns>
         /// <remarks>
@@ -78,6 +85,19 @@ namespace AIO.Core.Plugins
             if (string.Equals(assemblyName.Name, typeof(IAioPlugin).Assembly.GetName().Name, StringComparison.Ordinal))
             {
                 return typeof(IAioPlugin).Assembly;
+            }
+
+            // Unify other plugin contract assemblies (simple names ending in ".Sdk") in the default
+            // context. Event and contract types must have one identity across plugin load contexts,
+            // otherwise a subscriber's handler type differs from the publisher's event type.
+            if (assemblyName.Name is not null &&
+                assemblyName.Name.EndsWith(".Sdk", StringComparison.OrdinalIgnoreCase))
+            {
+                var shared = LoadSharedContractAssembly(assemblyName);
+                if (shared is not null)
+                {
+                    return shared;
+                }
             }
 
             // Prefer the dependency manifest, which is the most accurate source for published plugins.
@@ -96,6 +116,40 @@ namespace AIO.Core.Plugins
 
             // Defer framework and shared-host assemblies to the default load context.
             return null;
+        }
+
+        /// <summary>
+        /// Loads a shared contract assembly into the default context exactly once.
+        /// </summary>
+        /// <param name="assemblyName">The shared contract assembly identity.</param>
+        /// <returns>The assembly loaded in the default context, or <see langword="null"/> when it cannot be found.</returns>
+        private Assembly? LoadSharedContractAssembly(AssemblyName assemblyName)
+        {
+            var existing = AssemblyLoadContext.Default.Assemblies.FirstOrDefault(assembly =>
+                string.Equals(assembly.GetName().Name, assemblyName.Name, StringComparison.Ordinal));
+            if (existing is not null)
+            {
+                return existing;
+            }
+
+            var path = _resolver.ResolveAssemblyToPath(assemblyName);
+            if (path is null || !File.Exists(path))
+            {
+                var local = Path.Combine(_pluginDirectory, assemblyName.Name + ".dll");
+                path = File.Exists(local) ? local : null;
+            }
+
+            if (path is null)
+            {
+                return null;
+            }
+
+            lock (SharedContractGate)
+            {
+                existing = AssemblyLoadContext.Default.Assemblies.FirstOrDefault(assembly =>
+                    string.Equals(assembly.GetName().Name, assemblyName.Name, StringComparison.Ordinal));
+                return existing ?? AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
+            }
         }
 
         /// <summary>

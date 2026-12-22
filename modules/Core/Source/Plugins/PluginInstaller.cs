@@ -1,6 +1,7 @@
 using System.Text.Json;
 using AIO.Core.Configuration;
 using AIO.Sdk;
+using AIO.Sdk.Eventing;
 
 namespace AIO.Core.Plugins
 {
@@ -220,13 +221,32 @@ namespace AIO.Core.Plugins
                 GlobalConfigStore.Save(storage, config);
             }
 
-            return new PluginInstallResult(
+            var result = new PluginInstallResult(
                 manifest.Id,
                 manifest.Version,
                 destination,
                 declared,
                 granted,
                 config.Permissions.TrustedPlugins.Contains(manifest.Id, StringComparer.OrdinalIgnoreCase));
+
+            // Notify any in-process subscribers that a plugin has been installed. Publication failures
+            // must not turn a completed local installation into a reported failure.
+            try
+            {
+                AioEventBus.Shared.PublishAsync(new PluginLifecycleEvent
+                {
+                    SourcePluginId = "aio-mcp",
+                    PluginId = result.PluginId,
+                    PluginVersion = result.Version,
+                    Status = "installed"
+                }).GetAwaiter().GetResult();
+            }
+            catch
+            {
+                // Best-effort notification.
+            }
+
+            return result;
         }
     }
 }

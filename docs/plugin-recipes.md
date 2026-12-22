@@ -1,7 +1,7 @@
 ---
 layout: doc
 title: Plugin Recipes
-description: Copy-paste examples for capabilities, file handlers, skills, enrichers, context providers, tools, resources and capability composition in AIO MCP plugins.
+description: Copy-paste examples for capabilities, file handlers, skills, enrichers, context providers, tools, resources, events and capability composition in AIO MCP plugins.
 permalink: /plugins/recipes/
 ---
 
@@ -383,7 +383,7 @@ public sealed class WordSummaryCapability : ICapability
 }
 ```
 
-Core properties such as `invocation.Services.Project`, `invocation.Services.Storage`, `invocation.Services.Logger`, `invocation.Services.Configuration` and `invocation.Execution` are available inside every handler. For example, read a plugin setting like this:
+Core properties such as `invocation.Services.Project`, `invocation.Services.Storage`, `invocation.Services.Logger`, `invocation.Services.Configuration`, `invocation.Services.Events` and `invocation.Execution` are available inside every handler. For example, read a plugin setting like this:
 
 ```csharp
 var maxWords = invocation.Services.Configuration.TryGetProperty("maxWords", out var value) &&
@@ -392,8 +392,72 @@ var maxWords = invocation.Services.Configuration.TryGetProperty("maxWords", out 
     : 1000;
 ```
 
+## Events
+
+Plugins publish and subscribe through the shared event bus on `IPluginContext.Events`. Define domain events in your plugin's own SDK or contract assembly — not in `AIO.Sdk` — so other plugins can reference the same type.
+
+Subscribe during initialisation, and dispose the subscription during deactivation:
+
+```csharp
+using AIO.Sdk;
+using AIO.Sdk.Eventing;
+
+public sealed record WordCountedEvent : AioEvent
+{
+    public override string EventType => "acme.words.counted";
+
+    public required string Path { get; init; }
+    public int Words { get; init; }
+}
+
+public sealed class AcmeEventsPlugin : IAioPlugin, IAioPluginLifecycle
+{
+    private IDisposable? _subscription;
+
+    public void Configure(IPluginBuilder builder)
+    {
+    }
+
+    public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken)
+    {
+        _subscription = context.Events.Subscribe<WordCountedEvent>(async (evt, cancellationToken) =>
+        {
+            var existing = await context.Storage.ReadTextAsync("word-counts.txt", cancellationToken) ?? "";
+            await context.Storage.WriteTextAsync(
+                "word-counts.txt",
+                existing + $"{evt.Path}: {evt.Words}\n",
+                cancellationToken);
+        });
+        return Task.CompletedTask;
+    }
+
+    public Task ActivateAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task DeactivateAsync(CancellationToken cancellationToken)
+    {
+        _subscription?.Dispose();
+        _subscription = null;
+        return Task.CompletedTask;
+    }
+}
+```
+
+Publish from a capability through the invocation services:
+
+```csharp
+await invocation.Services.Events.PublishAsync(new WordCountedEvent
+{
+    SourcePluginId = invocation.Services.PluginId,
+    Path = path,
+    Words = words
+}, cancellationToken);
+```
+
+The host also publishes `PluginLifecycleEvent` when plugins activate, deactivate, install or fail to load. See [Event Bus]({{ '/events/' | relative_url }}) for ordering, failure, cancellation and versioning behaviour.
+
 ## Next steps
 
 - [Building Plugins]({{ '/plugins/' | relative_url }}) — project setup, manifest and local installation.
 - [Core Concepts]({{ '/concepts/' | relative_url }}) — how capabilities, execution and enrichment fit together.
+- [Event Bus]({{ '/events/' | relative_url }}) — event contracts, ordering, failures and cross-plugin type identity.
 - [Installation]({{ '/install/' | relative_url }}) — connect the CLI to your MCP client.
