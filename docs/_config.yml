@@ -6,7 +6,7 @@ description: >-
   and analytical engines through one coherent runtime.
 url: "https://aio-mcp.github.io"
 baseurl: "/aio-mcp"
-repository: aio-mcp/aio-mcp
+repository: aio-mcp/core
 
 markdown: kramdown
 highlighter: rouge

@@ -68,7 +68,7 @@ From there, any MCP-compatible client can initialise a session, discover capabil
     <strong>Plugin Guide →</strong>
     <span>Create your first plugin with AIO.Sdk.</span>
   </a>
-  <a class="next-link" href="https://github.com/aio-mcp/aio-mcp" target="_blank" rel="noopener">
+  <a class="next-link" href="https://github.com/aio-mcp/core" target="_blank" rel="noopener">
     <strong>Source Code →</strong>
     <span>Browse the runtime and SDK on GitHub.</span>
   </a>
