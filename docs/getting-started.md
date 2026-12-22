@@ -52,7 +52,7 @@ The [installation guide]({{ '/install/' | relative_url }}) has configuration exa
 
 - The CLI discovers plugins in `~/.aiomcp/extensions/` and loads compatible ones.
 - If a project contains `aio.config`, project settings and plugin enablement are read from it automatically.
-- The MCP client connects and sees a compact set of discovery and execution tools.
+- The MCP client connects and receives dynamic instructions describing the narrowing/discovery workflow and the launched project's directories, files, languages, file types and relevant skills (also available at `aio://instructions`).
 - The model discovers capabilities through task categories, loads relevant skills, and executes capabilities by id.
 - Plugins can enrich results produced by other plugins.
 - Plugins can publish and subscribe to events on the shared event bus (`IPluginContext.Events`).
