@@ -9,6 +9,8 @@ permalink: /plugins/
 
 A plugin is a .NET class library that references `AIO.Sdk`. It declares its functionality in a small manifest and is installed into the CLI's extensions directory. Plugins live in their own repositories.
 
+Looking to install an existing plugin from NuGet, Git/GitHub, or a local build? See [Installing Plugins]({{ '/plugins/install/' | relative_url }}).
+
 ## 1. Create the project
 
 ```bash

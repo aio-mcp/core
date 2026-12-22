@@ -172,13 +172,16 @@ Any MCP client that accepts a `command` and `args` pair can launch the CLI the s
 
 ## Installing plugins
 
-Plugins are installed into `~/.aiomcp/extensions/` with the CLI:
+Plugins can be installed from NuGet, Git/GitHub repositories, or local build output with the CLI:
 
 ```bash
 aio-mcp install ./path/to/plugin-output --grant --trust
+aio-mcp install nuget:Acme.Tools@1.2.0 --grant --trust
+aio-mcp install github:acme/aio-tools@v1.2.0 --grant --trust
 ```
 
 - `--grant` grants the permissions declared in the plugin manifest.
 - `--trust` marks the plugin and its skills as trusted.
+- Without `--grant`, only permissions already granted by global policy are available to the plugin.
 
-If you omit `--grant`, only permissions already granted by global policy are available to the plugin. See [Building Plugins]({{ '/plugins/' | relative_url }}) for how to create a plugin.
+See [Installing Plugins]({{ '/plugins/install/' | relative_url }}) for package/repository references, verification, updating, uninstalling, and development mode. See [Building Plugins]({{ '/plugins/' | relative_url }}) for how to create a plugin.
