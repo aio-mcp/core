@@ -108,7 +108,7 @@ permalink: /plugins/
       <strong>AIO.Sdk on NuGet →</strong>
       <span>Install the public plugin contract.</span>
     </a>
-    <a class="next-link" href="https://github.com/aio-mcp/aio-mcp" target="_blank" rel="noopener">
+    <a class="next-link" href="https://github.com/aio-mcp/core" target="_blank" rel="noopener">
       <strong>Core Repository →</strong>
       <span>Explore the runtime and SDK source.</span>
     </a>
