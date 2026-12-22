@@ -5,11 +5,20 @@ description: >-
   Independently built plugins contribute capabilities, knowledge, file handlers
   and analytical engines through one coherent runtime.
 url: "https://aio-mcp.github.io"
-baseurl: "/core"
-repository: aio-mcp/core
+baseurl: "/aio-mcp"
+repository: aio-mcp/aio-mcp
 
 markdown: kramdown
 highlighter: rouge
+
+kramdown:
+  input: GFM
+  hard_wrap: false
+  syntax_highlighter: rouge
+  syntax_highlighter_opts:
+    block:
+      line_numbers: false
+
 permalink: pretty
 
 defaults:

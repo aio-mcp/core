@@ -1,15 +1,19 @@
 ---
-layout: default
+layout: page
 title: Page Not Found
 permalink: /404.html
+container_class: page-narrow content centered
 ---
 
-<div class="container page page-narrow content" style="text-align: center; padding-top: 5rem">
-  <p class="eyebrow">404</p>
-  <h1>That page wandered off</h1>
-  <p class="lead">The page you were looking for does not exist — but the capabilities are still here.</p>
-  <div class="hero-actions" style="justify-content: center">
-    <a class="btn btn-primary" href="{{ '/' | relative_url }}">Back to home</a>
-    <a class="btn btn-secondary" href="{{ '/getting-started/' | relative_url }}">Getting Started</a>
-  </div>
+<p class="eyebrow" style="justify-content: center">Error 404</p>
+
+# That page wandered off
+
+<p class="lead" style="margin-inline: auto">
+The page you were looking for does not exist — but the capabilities are still here.
+</p>
+
+<div class="hero-actions">
+  <a class="btn btn-primary" href="{{ '/' | relative_url }}">Back to home</a>
+  <a class="btn btn-secondary" href="{{ '/getting-started/' | relative_url }}">Getting Started</a>
 </div>
