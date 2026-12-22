@@ -1,0 +1,102 @@
+name: Publish NuGet Packages
+
+on:
+  release:
+    types: [created]
+
+# Avoid overlapping publishes for the same release tag while allowing later releases to proceed independently.
+concurrency:
+  group: nuget-publish-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Pack and publish to nuget.org
+    runs-on: ubuntu-latest
+    environment: release
+
+    # Required for NuGet Trusted Publishing (OIDC token exchange via NuGet/login).
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          fetch-depth: 0
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Determine package version from release tag
+        id: version
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Release tag '${RELEASE_TAG}' is not a valid NuGet semantic version. Expected formats: v1.2.3, 1.2.3, v1.2.3-beta.1."
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "Publishing version ${version} from tag ${RELEASE_TAG}."
+
+      - name: Restore
+        run: dotnet restore aio-mcp.slnx
+
+      - name: Build
+        shell: bash
+        env:
+          PACKAGE_VERSION: ${{ steps.version.outputs.version }}
+        run: >
+          dotnet build aio-mcp.slnx
+          --configuration Release
+          --no-restore
+          -p:ContinuousIntegrationBuild=true
+          -p:Version="${PACKAGE_VERSION}"
+
+      - name: Pack NuGet packages
+        shell: bash
+        env:
+          PACKAGE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          dotnet pack aio-mcp.slnx \
+            --configuration Release \
+            --no-build \
+            --output artifacts/packages \
+            -p:ContinuousIntegrationBuild=true \
+            -p:Version="${PACKAGE_VERSION}" \
+            -p:PackageVersion="${PACKAGE_VERSION}"
+          test -n "$(find artifacts/packages -maxdepth 1 -name '*.nupkg' -print -quit)"
+          ls -lh artifacts/packages/*.nupkg
+
+      # Request the short-lived API key only immediately before pushing (keys are valid for 1 hour).
+      - name: NuGet login (OIDC to temporary API key)
+        id: nuget-login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Publish packages to nuget.org
+        shell: bash
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        run: |
+          set -euo pipefail
+          for package in artifacts/packages/*.nupkg; do
+            echo "Pushing ${package}..."
+            dotnet nuget push "${package}" \
+              --api-key "${NUGET_API_KEY}" \
+              --source "https://api.nuget.org/v3/index.json" \
+              --skip-duplicate
+          done

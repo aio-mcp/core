@@ -6,6 +6,15 @@
         <Nullable>enable</Nullable>
         <RootNamespace>AIO.Core</RootNamespace>
         <AssemblyName>AIO.Core</AssemblyName>
+        <PackageId>AIO.Core</PackageId>
+        <Title>AIO MCP Core</Title>
+        <Description>Core runtime for the AIO MCP platform: configuration and storage, plugin lifecycle, capability/category/skill/file-type registries, execution orchestration, result enrichment, project intelligence, and MCP protocol handling.</Description>
+        <Authors>aio-mcp</Authors>
+        <Company>aio-mcp</Company>
+        <Product>AIO MCP</Product>
+        <PackageTags>aio;mcp;model-context-protocol;ai;plugins;runtime</PackageTags>
+        <RepositoryType>git</RepositoryType>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
     </PropertyGroup>
 
     <ItemGroup>
