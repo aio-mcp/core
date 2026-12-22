@@ -383,7 +383,7 @@ code {
 }
 
 /* Code blocks */
-.highlighter-rouge {
+div.highlighter-rouge {
   margin: 1.1rem 0 1.5rem;
   border: 1px solid #30363d;
   border-radius: 8px;
@@ -391,7 +391,7 @@ code {
   overflow: hidden;
 }
 
-.highlighter-rouge::before {
+div.highlighter-rouge::before {
   content: "code";
   display: block;
   padding: 0.4rem 0.9rem;
@@ -404,21 +404,21 @@ code {
   color: #8b949e;
 }
 
-.language-bash.highlighter-rouge::before { content: "shell"; }
-.language-csharp.highlighter-rouge::before { content: "csharp"; }
-.language-json.highlighter-rouge::before { content: "json"; }
-.language-jsonc.highlighter-rouge::before { content: "jsonc"; }
-.language-toml.highlighter-rouge::before { content: "toml"; }
-.language-yaml.highlighter-rouge::before { content: "yaml"; }
-.language-text.highlighter-rouge::before { content: "text"; }
+div.language-bash.highlighter-rouge::before { content: "shell"; }
+div.language-csharp.highlighter-rouge::before { content: "csharp"; }
+div.language-json.highlighter-rouge::before { content: "json"; }
+div.language-jsonc.highlighter-rouge::before { content: "jsonc"; }
+div.language-toml.highlighter-rouge::before { content: "toml"; }
+div.language-yaml.highlighter-rouge::before { content: "yaml"; }
+div.language-text.highlighter-rouge::before { content: "text"; }
 
-.highlighter-rouge .highlight {
+div.highlighter-rouge .highlight {
   margin: 0;
   background: transparent;
 }
 
-.highlighter-rouge pre,
-.highlighter-rouge pre.highlight {
+div.highlighter-rouge pre,
+div.highlighter-rouge pre.highlight {
   margin: 0;
   padding: 0.95rem 1.05rem;
   overflow-x: auto;
@@ -431,7 +431,7 @@ code {
   tab-size: 2;
 }
 
-.highlighter-rouge code {
+div.highlighter-rouge code {
   padding: 0;
   background: transparent;
   color: inherit;
@@ -585,8 +585,8 @@ pre code {
     font-size: 1.7rem;
   }
 
-  .highlighter-rouge pre,
-  .highlighter-rouge pre.highlight {
+  div.highlighter-rouge pre,
+  div.highlighter-rouge pre.highlight {
     font-size: 0.8rem;
   }
 }
