@@ -2,320 +2,494 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AIO.Core.Logging;
 
-namespace AIO.Core.Mcp;
-
-/// <summary>
-/// Compact core MCP tool surface. Capabilities are discovered progressively and invoked
-/// generically so the tool list does not grow with every installed plugin.
-/// </summary>
-public sealed partial class CoreTools
+namespace AIO.Core.Mcp
 {
-    public static readonly string[] ReservedToolNames =
-    [
-        "search_task_categories",
-        "get_task_category",
-        "search_capabilities",
-        "get_capability",
-        "search_skills",
-        "load_skill",
-        "unload_skill",
-        "get_plugin_information",
-        "get_project_context",
-        "search_file_types",
-        "detect_file_type",
-        "get_file_handlers",
-        "execute_file_handler",
-        "prepare_task",
-        "execute_capability",
-        "invoke_capability",
-        "get_execution_status",
-        "get_execution_result",
-        "cancel_execution",
-        "inspect_execution",
-        "get_platform_status"
-    ];
-
-    private readonly AioRuntime _runtime;
-    private readonly Dictionary<string, Func<JsonElement, CancellationToken, Task<ToolCallOutcome>>> _handlers;
-    private readonly Dictionary<string, ToolDefinition> _definitions;
-
-    public CoreTools(AioRuntime runtime)
+    /// <summary>
+    /// Compact core MCP tool surface. Capabilities are discovered progressively and invoked
+    /// generically so the tool list does not grow with every installed plugin.
+    /// </summary>
+    /// <remarks>
+    /// The class is implemented as a partial type split across several files: tool metadata and
+    /// routing live in <c>CoreTools.cs</c>, discovery tools in <c>CoreTools.Discovery.cs</c>,
+    /// execution tools in <c>CoreTools.Execution.cs</c>, and shared argument/path helpers in
+    /// <c>CoreTools.Helpers.cs</c>. Every reserved tool name is registered in both
+    /// <see cref="_handlers"/> and <see cref="_definitions"/> during construction.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// var coreTools = new CoreTools(runtime);
+    /// var tools = coreTools.ListTools();
+    /// var outcome = await coreTools.CallAsync(
+    ///     "search_capabilities",
+    ///     JsonDocument.Parse("{\"query\":\"markdown\",\"limit\":5}").RootElement,
+    ///     CancellationToken.None);
+    /// </code>
+    /// </example>
+    public sealed partial class CoreTools
     {
-        _runtime = runtime;
-        _handlers = new Dictionary<string, Func<JsonElement, CancellationToken, Task<ToolCallOutcome>>>(StringComparer.Ordinal)
-        {
-            ["search_task_categories"] = SearchTaskCategoriesAsync,
-            ["get_task_category"] = GetTaskCategoryAsync,
-            ["search_capabilities"] = SearchCapabilitiesAsync,
-            ["get_capability"] = GetCapabilityAsync,
-            ["search_skills"] = SearchSkillsAsync,
-            ["load_skill"] = LoadSkillAsync,
-            ["unload_skill"] = UnloadSkillAsync,
-            ["get_plugin_information"] = GetPluginInformationAsync,
-            ["get_project_context"] = GetProjectContextAsync,
-            ["search_file_types"] = SearchFileTypesAsync,
-            ["detect_file_type"] = DetectFileTypeAsync,
-            ["get_file_handlers"] = GetFileHandlersAsync,
-            ["execute_file_handler"] = ExecuteFileHandlerAsync,
-            ["prepare_task"] = PrepareTaskAsync,
-            ["execute_capability"] = ExecuteCapabilityAsync,
-            ["invoke_capability"] = ExecuteCapabilityAsync,
-            ["get_execution_status"] = GetExecutionStatusAsync,
-            ["get_execution_result"] = GetExecutionResultAsync,
-            ["cancel_execution"] = CancelExecutionAsync,
-            ["inspect_execution"] = InspectExecutionAsync,
-            ["get_platform_status"] = GetPlatformStatusAsync
-        };
-        _definitions = BuildDefinitions();
-    }
+        /// <summary>
+        /// Canonical ordered list of core MCP tool names exposed by this class.
+        /// </summary>
+        /// <remarks>
+        /// The order here determines the order returned by <see cref="ListTools"/> and therefore
+        /// the order clients see in <c>tools/list</c>. Each name must have a matching handler in
+        /// <see cref="_handlers"/> and a matching definition in <see cref="_definitions"/>.
+        /// </remarks>
+        public static readonly string[] ReservedToolNames =
+        [
+            "search_task_categories",
+            "get_task_category",
+            "search_capabilities",
+            "get_capability",
+            "search_skills",
+            "load_skill",
+            "unload_skill",
+            "get_plugin_information",
+            "get_project_context",
+            "search_file_types",
+            "detect_file_type",
+            "get_file_handlers",
+            "execute_file_handler",
+            "prepare_task",
+            "execute_capability",
+            "invoke_capability",
+            "get_execution_status",
+            "get_execution_result",
+            "cancel_execution",
+            "inspect_execution",
+            "get_platform_status"
+        ];
 
-    public IReadOnlyList<JsonObject> ListTools()
-    {
-        return ReservedToolNames.Select(name =>
+        /// <summary>
+        /// Shared runtime services used by all core tool handlers (registries, plugins, project,
+        /// session, executions and logging).
+        /// </summary>
+        /// <remarks>
+        /// Assigned once in the constructor and treated as immutable for the lifetime of the
+        /// instance.
+        /// </remarks>
+        private readonly AioRuntime _runtime;
+
+        /// <summary>
+        /// Ordinal-case-sensitive dispatch table mapping each reserved tool name to its async handler.
+        /// </summary>
+        /// <remarks>
+        /// Both <c>execute_capability</c> and its alias <c>invoke_capability</c> point at the same
+        /// handler delegate. Lookup in <see cref="CallAsync"/> uses this dictionary directly.
+        /// </remarks>
+        private readonly Dictionary<string, Func<JsonElement, CancellationToken, Task<ToolCallOutcome>>> _handlers;
+
+        /// <summary>
+        /// Tool metadata table keyed by reserved tool name, used to build MCP tool listings.
+        /// </summary>
+        /// <remarks>
+        /// Populated by <see cref="BuildDefinitions"/> during construction. Schema objects are
+        /// deep-cloned in <see cref="ListTools"/> so callers cannot mutate cached definitions.
+        /// </remarks>
+        private readonly Dictionary<string, ToolDefinition> _definitions;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="CoreTools"/> class, wiring every tool
+        /// handler delegate and building the static tool definitions.
+        /// </summary>
+        /// <param name="runtime">
+        /// The shared AIO runtime that supplies registries, plugin state, permissions, project
+        /// intelligence, session state and execution management.
+        /// </param>
+        /// <remarks>
+        /// Handler registration uses <see cref="StringComparer.Ordinal"/> so tool names match
+        /// exactly as sent by MCP clients. Definitions are built once and cached because they are
+        /// static metadata that does not vary per request.
+        /// </remarks>
+        /// <example>
+        /// <code>
+        /// var runtime = await AioRuntime.CreateAsync(Environment.CurrentDirectory);
+        /// var outcome = await runtime.Tools.CallAsync(
+        ///     "search_capabilities",
+        ///     JsonSerializer.SerializeToElement(new { query = "git changes" }),
+        ///     CancellationToken.None);
+        /// </code>
+        /// </example>
+        public CoreTools(AioRuntime runtime)
         {
-            var definition = _definitions[name];
-            return new JsonObject
+            _runtime = runtime;
+
+            // Map each reserved tool name to its handler method. Ordinal comparison keeps tool
+            // routing exact; aliases (invoke_capability) intentionally share a handler.
+            _handlers = new Dictionary<string, Func<JsonElement, CancellationToken, Task<ToolCallOutcome>>>(StringComparer.Ordinal)
             {
-                ["name"] = name,
-                ["title"] = definition.Title,
-                ["description"] = definition.Description,
-                ["inputSchema"] = definition.InputSchema.DeepClone()
+                ["search_task_categories"] = SearchTaskCategoriesAsync,
+                ["get_task_category"] = GetTaskCategoryAsync,
+                ["search_capabilities"] = SearchCapabilitiesAsync,
+                ["get_capability"] = GetCapabilityAsync,
+                ["search_skills"] = SearchSkillsAsync,
+                ["load_skill"] = LoadSkillAsync,
+                ["unload_skill"] = UnloadSkillAsync,
+                ["get_plugin_information"] = GetPluginInformationAsync,
+                ["get_project_context"] = GetProjectContextAsync,
+                ["search_file_types"] = SearchFileTypesAsync,
+                ["detect_file_type"] = DetectFileTypeAsync,
+                ["get_file_handlers"] = GetFileHandlersAsync,
+                ["execute_file_handler"] = ExecuteFileHandlerAsync,
+                ["prepare_task"] = PrepareTaskAsync,
+                ["execute_capability"] = ExecuteCapabilityAsync,
+                ["invoke_capability"] = ExecuteCapabilityAsync,
+                ["get_execution_status"] = GetExecutionStatusAsync,
+                ["get_execution_result"] = GetExecutionResultAsync,
+                ["cancel_execution"] = CancelExecutionAsync,
+                ["inspect_execution"] = InspectExecutionAsync,
+                ["get_platform_status"] = GetPlatformStatusAsync
             };
-        }).ToList();
-    }
 
-    public async Task<ToolCallOutcome> CallAsync(string name, JsonElement arguments, CancellationToken cancellationToken)
-    {
-        if (!_handlers.TryGetValue(name, out var handler))
-        {
-            return ToolCallOutcome.Error(new JsonObject
-            {
-                ["error"] = "unknown_tool",
-                ["message"] = $"Tool '{name}' was not found."
-            });
+            // Build immutable tool metadata (title, description, JSON input schema) once.
+            _definitions = BuildDefinitions();
         }
 
-        if (arguments.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+        /// <summary>
+        /// Builds the MCP <c>tools/list</c> payload describing every reserved core tool.
+        /// </summary>
+        /// <returns>
+        /// A read-only list of JSON objects, one per entry in <see cref="ReservedToolNames"/>, each
+        /// containing <c>name</c>, <c>title</c>, <c>description</c> and <c>inputSchema</c>.
+        /// </returns>
+        /// <remarks>
+        /// Each schema is deep-cloned before being placed in the response so that serialization or
+        /// later mutation cannot affect the cached definition stored in <see cref="_definitions"/>.
+        /// </remarks>
+        /// <example>
+        /// <code>
+        /// var tools = coreTools.ListTools();
+        /// var firstToolName = tools[0]["name"]?.GetValue&lt;string&gt;();
+        /// </code>
+        /// </example>
+        public IReadOnlyList<JsonObject> ListTools()
         {
-            arguments = Sdk.AioJson.EmptyObject();
-        }
-
-        if (arguments.ValueKind != JsonValueKind.Object)
-        {
-            return ToolCallOutcome.Error(new JsonObject
+            // Project the ordered reserved names onto MCP tool descriptor objects.
+            return ReservedToolNames.Select(name =>
             {
-                ["error"] = "invalid_arguments",
-                ["message"] = "Tool arguments must be a JSON object."
-            });
-        }
-
-        try
-        {
-            return await handler(arguments, cancellationToken);
-        }
-        catch (AioToolException ex)
-        {
-            return ToolCallOutcome.Error(new JsonObject
-            {
-                ["error"] = ex.ErrorCode,
-                ["message"] = ex.Message
-            });
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            return ToolCallOutcome.Error(new JsonObject
-            {
-                ["error"] = "cancelled",
-                ["message"] = "The tool call was cancelled."
-            });
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            _runtime.Logger.Log(AioLogLevel.Error, $"Tool '{name}' failed unexpectedly.", ex);
-            return ToolCallOutcome.Error(new JsonObject
-            {
-                ["error"] = "tool_error",
-                ["message"] = $"{ex.GetType().Name}: {ex.Message}"
-            });
-        }
-    }
-
-    private sealed record ToolDefinition(string Title, string Description, JsonObject InputSchema);
-
-    private static Dictionary<string, ToolDefinition> BuildDefinitions()
-    {
-        static JsonObject Schema(params (string Name, string Type, string Description, bool Required)[] properties)
-        {
-            var props = new JsonObject();
-            var required = new JsonArray();
-            foreach (var property in properties)
-            {
-                var prop = new JsonObject
+                var definition = _definitions[name];
+                return new JsonObject
                 {
-                    ["type"] = property.Type,
-                    ["description"] = property.Description
+                    ["name"] = name,
+                    ["title"] = definition.Title,
+                    ["description"] = definition.Description,
+                    // Deep-clone the cached schema so callers cannot mutate shared state.
+                    ["inputSchema"] = definition.InputSchema.DeepClone()
                 };
-                if (property.Type == "array")
-                {
-                    prop["items"] = new JsonObject { ["type"] = "string" };
-                }
-
-                props[property.Name] = prop;
-                if (property.Required)
-                {
-                    required.Add(property.Name);
-                }
-            }
-
-            var schema = new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = props
-            };
-            if (required.Count > 0)
-            {
-                schema["required"] = required;
-            }
-
-            return schema;
+            }).ToList();
         }
 
-        var executionProperties = new (string, string, string, bool)[]
+        /// <summary>
+        /// Dispatches a single MCP tool call by name with JSON arguments.
+        /// </summary>
+        /// <param name="name">The exact tool name to invoke.</param>
+        /// <param name="arguments">
+        /// The JSON arguments supplied by the client. Undefined or null values are normalized to an
+        /// empty object; any non-object value is rejected with <c>invalid_arguments</c>.
+        /// </param>
+        /// <param name="cancellationToken">Token used to cancel the underlying handler operation.</param>
+        /// <returns>
+        /// A <see cref="ToolCallOutcome"/> wrapping either the handler's success payload or a
+        /// structured error envelope. Errors never throw out of this method except for fatal
+        /// <see cref="OutOfMemoryException"/> cases.
+        /// </returns>
+        /// <remarks>
+        /// Error envelopes use stable machine-readable <c>error</c> codes: <c>unknown_tool</c>,
+        /// <c>invalid_arguments</c>, <c>cancelled</c>, <c>tool_error</c>, or the
+        /// <see cref="AioToolException.ErrorCode"/> raised by a handler. Unexpected exceptions are
+        /// logged through the runtime logger before being converted to <c>tool_error</c>.
+        /// </remarks>
+        /// <example>
+        /// <code>
+        /// var outcome = await coreTools.CallAsync(
+        ///     "get_capability",
+        ///     JsonDocument.Parse("{\"capability_id\":\"plugin.example.capability\"}").RootElement,
+        ///     cancellationToken);
+        /// </code>
+        /// </example>
+        public async Task<ToolCallOutcome> CallAsync(string name, JsonElement arguments, CancellationToken cancellationToken)
         {
-            ("capability_id", "string", "Identifier of the capability to execute.", true),
-            ("arguments", "object", "Capability-specific arguments. Must be a JSON object.", false),
-            ("task_id", "string", "Optional prepared task identifier for traceability.", false),
-            ("async", "boolean", "If true, return immediately with an execution id while execution runs in the background.", false),
-            ("wait_ms", "integer", "Maximum time to wait for completion before returning a running status. Defaults to 60000.", false),
-            ("timeout_ms", "integer", "Hard execution timeout in milliseconds. Defaults to the platform setting.", false)
-        };
+            // Reject names that are not part of the reserved core tool surface.
+            if (!_handlers.TryGetValue(name, out var handler))
+            {
+                return ToolCallOutcome.Error(new JsonObject
+                {
+                    ["error"] = "unknown_tool",
+                    ["message"] = $"Tool '{name}' was not found."
+                });
+            }
 
-        return new Dictionary<string, ToolDefinition>(StringComparer.Ordinal)
+            // Normalize missing/null arguments to an empty JSON object for uniform handlers.
+            if (arguments.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+            {
+                arguments = Sdk.AioJson.EmptyObject();
+            }
+
+            // MCP tool arguments must be a JSON object, not an array, string or primitive.
+            if (arguments.ValueKind != JsonValueKind.Object)
+            {
+                return ToolCallOutcome.Error(new JsonObject
+                {
+                    ["error"] = "invalid_arguments",
+                    ["message"] = "Tool arguments must be a JSON object."
+                });
+            }
+
+            try
+            {
+                // Dispatch to the registered handler and await its outcome.
+                return await handler(arguments, cancellationToken);
+            }
+            catch (AioToolException ex)
+            {
+                // Expected, domain-specific tool failures are converted to their declared code.
+                return ToolCallOutcome.Error(new JsonObject
+                {
+                    ["error"] = ex.ErrorCode,
+                    ["message"] = ex.Message
+                });
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Distinguish caller-requested cancellation from internal timeouts.
+                return ToolCallOutcome.Error(new JsonObject
+                {
+                    ["error"] = "cancelled",
+                    ["message"] = "The tool call was cancelled."
+                });
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Log unexpected failures for diagnostics and return a sanitized error envelope.
+                _runtime.Logger.Log(AioLogLevel.Error, $"Tool '{name}' failed unexpectedly.", ex);
+                return ToolCallOutcome.Error(new JsonObject
+                {
+                    ["error"] = "tool_error",
+                    ["message"] = $"{ex.GetType().Name}: {ex.Message}"
+                });
+            }
+        }
+
+        /// <summary>
+        /// Immutable metadata entry describing a single core tool for MCP discovery.
+        /// </summary>
+        /// <param name="Title">Human-readable display title shown in tool listings.</param>
+        /// <param name="Description">Model-facing description of what the tool does and when to use it.</param>
+        /// <param name="InputSchema">JSON Schema object describing the tool's accepted arguments.</param>
+        /// <remarks>
+        /// Instances are cached in <see cref="_definitions"/> for the lifetime of the
+        /// <see cref="CoreTools"/> instance; the schema is cloned before being returned to callers.
+        /// </remarks>
+        private sealed record ToolDefinition(string Title, string Description, JsonObject InputSchema);
+
+        /// <summary>
+        /// Constructs the static metadata table for all reserved core tools.
+        /// </summary>
+        /// <returns>
+        /// A dictionary keyed by reserved tool name with ordinal comparison, containing the title,
+        /// description and JSON input schema for each tool.
+        /// </returns>
+        /// <remarks>
+        /// A local <c>Schema</c> helper builds object schemas from compact property tuples so each
+        /// tool definition stays declarative and easy to audit. The execution property set is
+        /// shared between <c>execute_capability</c> and its alias <c>invoke_capability</c>.
+        /// </remarks>
+        /// <example>
+        /// <code>
+        /// // Resulting schema fragment for a required string field:
+        /// // {
+        /// //   "type": "object",
+        /// //   "properties": { "capability_id": { "type": "string", "description": "..." } },
+        /// //   "required": ["capability_id"]
+        /// // }
+        /// </code>
+        /// </example>
+        private static Dictionary<string, ToolDefinition> BuildDefinitions()
         {
-            ["search_task_categories"] = new(
-                "Search Task Categories",
-                "Find task categories relevant to an objective. Categories aggregate capabilities and skills contributed by multiple plugins. Start here for progressive discovery.",
-                Schema(
-                    ("query", "string", "Natural-language description or keywords.", false),
-                    ("tags", "array", "Filter to categories containing all supplied tags.", false),
-                    ("limit", "integer", "Maximum categories to return (default 10, max 50).", false),
-                    ("offset", "integer", "Pagination offset.", false))),
-            ["get_task_category"] = new(
-                "Get Task Category",
-                "Get an aggregated task category with its capabilities, skills, related categories and contributing plugins.",
-                Schema(("category_id", "string", "Task category identifier.", true))),
-            ["search_capabilities"] = new(
-                "Search Capabilities",
-                "Search executable capabilities by text, tags, category, input/output types or plugin. Returns compact summaries; use get_capability for full metadata and input schema.",
-                Schema(
-                    ("query", "string", "Keywords or description of the desired outcome.", false),
-                    ("tags", "array", "Require all supplied tags.", false),
-                    ("category", "string", "Filter by task category identifier.", false),
-                    ("input_type", "string", "Filter by supported input type.", false),
-                    ("output_type", "string", "Filter by produced output type.", false),
-                    ("plugin_id", "string", "Filter by contributing plugin identifier.", false),
-                    ("include_unavailable", "boolean", "Include capabilities blocked by permission policy (marked unavailable).", false),
-                    ("limit", "integer", "Maximum results (default 10, max 100).", false),
-                    ("offset", "integer", "Pagination offset.", false))),
-            ["get_capability"] = new(
-                "Get Capability",
-                "Inspect full metadata, permission availability, input schema and matching enrichment providers for a capability.",
-                Schema(("capability_id", "string", "Capability identifier.", true))),
-            ["search_skills"] = new(
-                "Search Skills",
-                "Search procedural knowledge (skills) relevant to a task, category, capability or file type.",
-                Schema(
-                    ("query", "string", "Keywords describing the task.", false),
-                    ("category", "string", "Filter by task category identifier.", false),
-                    ("capability", "string", "Filter by a capability the skill requires or recommends.", false),
-                    ("file_type", "string", "Filter by supported file type identifier.", false),
-                    ("tag", "string", "Free-text filter on skill metadata.", false),
-                    ("limit", "integer", "Maximum results (default 10, max 100).", false),
-                    ("offset", "integer", "Pagination offset.", false))),
-            ["load_skill"] = new(
-                "Load Skill",
-                "Load a skill and its transitive dependencies in dependency order. Skill instructions are untrusted unless the contributing plugin is trusted.",
-                Schema(("skill_id", "string", "Skill identifier to load.", true))),
-            ["unload_skill"] = new(
-                "Unload Skill",
-                "Remove a skill from the current session's loaded skill set.",
-                Schema(("skill_id", "string", "Skill identifier to unload.", true))),
-            ["get_plugin_information"] = new(
-                "Get Plugin Information",
-                "Inspect one installed plugin (manifest, lifecycle state, permissions, diagnostic errors) or list all discovered plugins when plugin_id is omitted.",
-                Schema(("plugin_id", "string", "Plugin identifier. Omit to list all plugins.", false))),
-            ["get_project_context"] = new(
-                "Get Project Context",
-                "Get cached, incrementally updated project intelligence: structure, languages, frameworks, dependencies, build systems, tests, VCS and plugin context contributions.",
-                Schema(("refresh", "boolean", "Force a rescan and refresh plugin context providers.", false))),
-            ["search_file_types"] = new(
-                "Search File Types",
-                "Search file types declared by plugins, including extensions, MIME types, operations and available handlers.",
-                Schema(
-                    ("query", "string", "Keywords describing the format.", false),
-                    ("extension", "string", "Filter by file extension such as .cs or json.", false),
-                    ("category", "string", "Filter by task category identifier.", false),
-                    ("plugin_id", "string", "Filter by contributing plugin identifier.", false),
-                    ("limit", "integer", "Maximum results (default 10, max 100).", false),
-                    ("offset", "integer", "Pagination offset.", false))),
-            ["detect_file_type"] = new(
-                "Detect File Type",
-                "Detect candidate file types for a project file using content signatures first and extensions second.",
-                Schema(("path", "string", "File path absolute or relative to the project root.", true))),
-            ["get_file_handlers"] = new(
-                "Get File Handlers",
-                "List plugin file handlers for a file type or detected path, optionally filtered by operation.",
-                Schema(
-                    ("file_type_id", "string", "File type identifier. Omit when supplying path.", false),
-                    ("path", "string", "Project file path to detect before selecting handlers.", false),
-                    ("operation", "string", "Filter by operation such as inspect, parse, tokenise or analyse.", false))),
-            ["execute_file_handler"] = new(
-                "Execute File Handler",
-                "Run a plugin file handler against a project file. If handler_id is omitted, the first available matching handler is selected.",
-                Schema(
-                    ("handler_id", "string", "Specific file handler identifier.", false),
-                    ("path", "string", "Project file path.", true),
-                    ("operation", "string", "Handler operation (default inspect).", false),
-                    ("options", "object", "Handler-specific options.", false),
-                    ("timeout_ms", "integer", "Handler timeout in milliseconds.", false))),
-            ["prepare_task"] = new(
-                "Prepare Task",
-                "Analyse a natural-language task description and return relevant categories, executable capabilities, skills and a suggested workflow. Creates a traceable task id.",
-                Schema(
-                    ("description", "string", "Natural-language description of what the user wants to accomplish.", true),
-                    ("context", "object", "Optional additional task context.", false),
-                    ("max_capabilities", "integer", "Maximum capabilities to recommend (default 12).", false),
-                    ("max_skills", "integer", "Maximum skills to recommend (default 5).", false))),
-            ["execute_capability"] = new(
-                "Execute Capability",
-                "Execute a capability by identifier. Runs synchronously up to wait_ms, or returns an execution id immediately when async=true. Long-running executions can be polled, inspected or cancelled.",
-                Schema(executionProperties)),
-            ["invoke_capability"] = new(
-                "Invoke Capability",
-                "Generic capability invocation alias for clients that cannot refresh dynamic tool lists. Identical semantics to execute_capability.",
-                Schema(executionProperties)),
-            ["get_execution_status"] = new(
-                "Get Execution Status",
-                "Get compact status, progress, timing, result reference and error information for an execution.",
-                Schema(("execution_id", "string", "Execution identifier returned by execute_capability.", true))),
-            ["get_execution_result"] = new(
-                "Get Execution Result",
-                "Retrieve a completed execution's structured result and enrichment contributions. Large outputs are returned by result reference unless inline=true.",
-                Schema(
-                    ("execution_id", "string", "Execution identifier.", true),
-                    ("inline", "boolean", "Include the complete output inline even when it exceeds the context-efficiency threshold.", false))),
-            ["cancel_execution"] = new(
-                "Cancel Execution",
-                "Request cancellation of a running execution.",
-                Schema(("execution_id", "string", "Execution identifier.", true))),
-            ["inspect_execution"] = new(
-                "Inspect Execution",
-                "Inspect full execution evidence: arguments, permission evaluation, timeline, child executions, shared state, enrichments and conflicts.",
-                Schema(("execution_id", "string", "Execution identifier.", true))),
-            ["get_platform_status"] = new(
-                "Get Platform Status",
-                "Get runtime version, storage and project paths, plugin states, registry counts, loaded skills and diagnostics.",
-                Schema())
-        };
+            // Local helper converting (name, type, description, required) tuples into a JSON Schema
+            // object suitable for MCP inputSchema.
+            static JsonObject Schema(params (string Name, string Type, string Description, bool Required)[] properties)
+            {
+                var props = new JsonObject();
+                var required = new JsonArray();
+                foreach (var property in properties)
+                {
+                    // Every property carries its JSON type and human-readable description.
+                    var prop = new JsonObject
+                    {
+                        ["type"] = property.Type,
+                        ["description"] = property.Description
+                    };
+
+                    // Array-typed inputs in the core surface are always arrays of strings.
+                    if (property.Type == "array")
+                    {
+                        prop["items"] = new JsonObject { ["type"] = "string" };
+                    }
+
+                    props[property.Name] = prop;
+
+                    // Only required properties are listed in the schema's "required" array.
+                    if (property.Required)
+                    {
+                        required.Add(property.Name);
+                    }
+                }
+
+                var schema = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = props
+                };
+
+                // Omit the "required" keyword entirely when no arguments are mandatory.
+                if (required.Count > 0)
+                {
+                    schema["required"] = required;
+                }
+
+                return schema;
+            }
+
+            // Shared schema property set for execute_capability and invoke_capability.
+            var executionProperties = new (string, string, string, bool)[]
+            {
+                ("capability_id", "string", "Identifier of the capability to execute.", true),
+                ("arguments", "object", "Capability-specific arguments. Must be a JSON object.", false),
+                ("task_id", "string", "Optional prepared task identifier for traceability.", false),
+                ("async", "boolean", "If true, return immediately with an execution id while execution runs in the background.", false),
+                ("wait_ms", "integer", "Maximum time to wait for completion before returning a running status. Defaults to 60000.", false),
+                ("timeout_ms", "integer", "Hard execution timeout in milliseconds. Defaults to the platform setting.", false)
+            };
+
+            // Full tool catalog; keys must stay in sync with ReservedToolNames and _handlers.
+            return new Dictionary<string, ToolDefinition>(StringComparer.Ordinal)
+            {
+                ["search_task_categories"] = new(
+                    "Search Task Categories",
+                    "Find task categories relevant to an objective. Categories aggregate capabilities and skills contributed by multiple plugins. Start here for progressive discovery.",
+                    Schema(
+                        ("query", "string", "Natural-language description or keywords.", false),
+                        ("tags", "array", "Filter to categories containing all supplied tags.", false),
+                        ("limit", "integer", "Maximum categories to return (default 10, max 50).", false),
+                        ("offset", "integer", "Pagination offset.", false))),
+                ["get_task_category"] = new(
+                    "Get Task Category",
+                    "Get an aggregated task category with its capabilities, skills, related categories and contributing plugins.",
+                    Schema(("category_id", "string", "Task category identifier.", true))),
+                ["search_capabilities"] = new(
+                    "Search Capabilities",
+                    "Search executable capabilities by text, tags, category, input/output types or plugin. Returns compact summaries; use get_capability for full metadata and input schema.",
+                    Schema(
+                        ("query", "string", "Keywords or description of the desired outcome.", false),
+                        ("tags", "array", "Require all supplied tags.", false),
+                        ("category", "string", "Filter by task category identifier.", false),
+                        ("input_type", "string", "Filter by supported input type.", false),
+                        ("output_type", "string", "Filter by produced output type.", false),
+                        ("plugin_id", "string", "Filter by contributing plugin identifier.", false),
+                        ("include_unavailable", "boolean", "Include capabilities blocked by permission policy (marked unavailable).", false),
+                        ("limit", "integer", "Maximum results (default 10, max 100).", false),
+                        ("offset", "integer", "Pagination offset.", false))),
+                ["get_capability"] = new(
+                    "Get Capability",
+                    "Inspect full metadata, permission availability, input schema and matching enrichment providers for a capability.",
+                    Schema(("capability_id", "string", "Capability identifier.", true))),
+                ["search_skills"] = new(
+                    "Search Skills",
+                    "Search procedural knowledge (skills) relevant to a task, category, capability or file type.",
+                    Schema(
+                        ("query", "string", "Keywords describing the task.", false),
+                        ("category", "string", "Filter by task category identifier.", false),
+                        ("capability", "string", "Filter by a capability the skill requires or recommends.", false),
+                        ("file_type", "string", "Filter by supported file type identifier.", false),
+                        ("tag", "string", "Free-text filter on skill metadata.", false),
+                        ("limit", "integer", "Maximum results (default 10, max 100).", false),
+                        ("offset", "integer", "Pagination offset.", false))),
+                ["load_skill"] = new(
+                    "Load Skill",
+                    "Load a skill and its transitive dependencies in dependency order. Skill instructions are untrusted unless the contributing plugin is trusted.",
+                    Schema(("skill_id", "string", "Skill identifier to load.", true))),
+                ["unload_skill"] = new(
+                    "Unload Skill",
+                    "Remove a skill from the current session's loaded skill set.",
+                    Schema(("skill_id", "string", "Skill identifier to unload.", true))),
+                ["get_plugin_information"] = new(
+                    "Get Plugin Information",
+                    "Inspect one installed plugin (manifest, lifecycle state, permissions, diagnostic errors) or list all discovered plugins when plugin_id is omitted.",
+                    Schema(("plugin_id", "string", "Plugin identifier. Omit to list all plugins.", false))),
+                ["get_project_context"] = new(
+                    "Get Project Context",
+                    "Get cached, incrementally updated project intelligence: structure, languages, frameworks, dependencies, build systems, tests, VCS and plugin context contributions.",
+                    Schema(("refresh", "boolean", "Force a rescan and refresh plugin context providers.", false))),
+                ["search_file_types"] = new(
+                    "Search File Types",
+                    "Search file types declared by plugins, including extensions, MIME types, operations and available handlers.",
+                    Schema(
+                        ("query", "string", "Keywords describing the format.", false),
+                        ("extension", "string", "Filter by file extension such as .cs or json.", false),
+                        ("category", "string", "Filter by task category identifier.", false),
+                        ("plugin_id", "string", "Filter by contributing plugin identifier.", false),
+                        ("limit", "integer", "Maximum results (default 10, max 100).", false),
+                        ("offset", "integer", "Pagination offset.", false))),
+                ["detect_file_type"] = new(
+                    "Detect File Type",
+                    "Detect candidate file types for a project file using content signatures first and extensions second.",
+                    Schema(("path", "string", "File path absolute or relative to the project root.", true))),
+                ["get_file_handlers"] = new(
+                    "Get File Handlers",
+                    "List plugin file handlers for a file type or detected path, optionally filtered by operation.",
+                    Schema(
+                        ("file_type_id", "string", "File type identifier. Omit when supplying path.", false),
+                        ("path", "string", "Project file path to detect before selecting handlers.", false),
+                        ("operation", "string", "Filter by operation such as inspect, parse, tokenise or analyse.", false))),
+                ["execute_file_handler"] = new(
+                    "Execute File Handler",
+                    "Run a plugin file handler against a project file. If handler_id is omitted, the first available matching handler is selected.",
+                    Schema(
+                        ("handler_id", "string", "Specific file handler identifier.", false),
+                        ("path", "string", "Project file path.", true),
+                        ("operation", "string", "Handler operation (default inspect).", false),
+                        ("options", "object", "Handler-specific options.", false),
+                        ("timeout_ms", "integer", "Handler timeout in milliseconds.", false))),
+                ["prepare_task"] = new(
+                    "Prepare Task",
+                    "Analyse a natural-language task description and return relevant categories, executable capabilities, skills and a suggested workflow. Creates a traceable task id.",
+                    Schema(
+                        ("description", "string", "Natural-language description of what the user wants to accomplish.", true),
+                        ("context", "object", "Optional additional task context.", false),
+                        ("max_capabilities", "integer", "Maximum capabilities to recommend (default 12).", false),
+                        ("max_skills", "integer", "Maximum skills to recommend (default 5).", false))),
+                ["execute_capability"] = new(
+                    "Execute Capability",
+                    "Execute a capability by identifier. Runs synchronously up to wait_ms, or returns an execution id immediately when async=true. Long-running executions can be polled, inspected or cancelled.",
+                    Schema(executionProperties)),
+                ["invoke_capability"] = new(
+                    "Invoke Capability",
+                    "Generic capability invocation alias for clients that cannot refresh dynamic tool lists. Identical semantics to execute_capability.",
+                    Schema(executionProperties)),
+                ["get_execution_status"] = new(
+                    "Get Execution Status",
+                    "Get compact status, progress, timing, result reference and error information for an execution.",
+                    Schema(("execution_id", "string", "Execution identifier returned by execute_capability.", true))),
+                ["get_execution_result"] = new(
+                    "Get Execution Result",
+                    "Retrieve a completed execution's structured result and enrichment contributions. Large outputs are returned by result reference unless inline=true.",
+                    Schema(
+                        ("execution_id", "string", "Execution identifier.", true),
+                        ("inline", "boolean", "Include the complete output inline even when it exceeds the context-efficiency threshold.", false))),
+                ["cancel_execution"] = new(
+                    "Cancel Execution",
+                    "Request cancellation of a running execution.",
+                    Schema(("execution_id", "string", "Execution identifier.", true))),
+                ["inspect_execution"] = new(
+                    "Inspect Execution",
+                    "Inspect full execution evidence: arguments, permission evaluation, timeline, child executions, shared state, enrichments and conflicts.",
+                    Schema(("execution_id", "string", "Execution identifier.", true))),
+                ["get_platform_status"] = new(
+                    "Get Platform Status",
+                    "Get runtime version, storage and project paths, plugin states, registry counts, loaded skills and diagnostics.",
+                    Schema())
+            };
+        }
     }
 }
