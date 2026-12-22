@@ -9,8 +9,8 @@
   <meta property="og:description" content="{{ page.description | default: site.description | strip_html | normalize_whitespace }}">
   <meta property="og:type" content="website">
   <meta name="theme-color" content="#05070b">
-  <link rel="icon" type="image/svg+xml" href="{{ '/assets/images/mark.svg' | relative_url }}">
-  <link rel="stylesheet" href="{{ '/assets/css/style.css' | relative_url }}">
+  <link rel="icon" type="image/svg+xml" href="{{ '/assets/images/mark.svg' | relative_url }}?v={{ site.time | date: '%s' }}">
+  <link rel="stylesheet" href="{{ '/assets/css/style.css' | relative_url }}?v={{ site.time | date: '%s' }}">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -18,7 +18,7 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="{{ '/' | relative_url }}" aria-label="{{ site.title }} home">
-        <img src="{{ '/assets/images/logo.svg' | relative_url }}" alt="AIO MCP" height="40">
+        <img src="{{ '/assets/images/logo.svg' | relative_url }}?v={{ site.time | date: '%s' }}" alt="AIO MCP" height="40">
       </a>
       <nav class="site-nav" aria-label="Main navigation">
         <a href="{{ '/' | relative_url }}" {% if page.url == "/" %}class="active" aria-current="page"{% endif %}>Home</a>
