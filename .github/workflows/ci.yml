@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore aio-mcp.slnx
+
+      - name: Build
+        run: dotnet build aio-mcp.slnx --configuration Release --no-restore
+
+      - name: Pack
+        run: dotnet pack aio-mcp.slnx --configuration Release --no-build --output artifacts/packages

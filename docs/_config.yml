@@ -1,0 +1,24 @@
+title: AIO MCP
+tagline: All-in-One Model Context Protocol Platform
+description: >-
+  AIO MCP is a modular capability platform for the Model Context Protocol.
+  Independently built plugins contribute capabilities, knowledge, file handlers
+  and analytical engines through one coherent runtime.
+url: "https://aio-mcp.github.io"
+baseurl: "/aio-mcp"
+repository: aio-mcp/aio-mcp
+
+markdown: kramdown
+highlighter: rouge
+permalink: pretty
+
+defaults:
+  - scope:
+      path: ""
+      type: "pages"
+    values:
+      layout: "default"
+
+exclude:
+  - Gemfile
+  - Gemfile.lock
