@@ -8,7 +8,7 @@
         <RootNamespace>AIO.Core</RootNamespace>
         <AssemblyName>AIO.Core</AssemblyName>
         <PackageId>AIO.Core</PackageId>
-        <Version>0.0.7</Version>
+        <Version>0.0.8</Version>
         <PackAsTool>true</PackAsTool>
         <ToolCommandName>aio-mcp</ToolCommandName>
         <Title>AIO MCP CLI</Title>
