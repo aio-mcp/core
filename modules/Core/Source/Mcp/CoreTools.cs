@@ -57,7 +57,9 @@ namespace AIO.Core.Mcp
             "get_execution_result",
             "cancel_execution",
             "inspect_execution",
-            "get_platform_status"
+            "get_platform_status",
+            "get_stage",
+            "set_stage"
         ];
 
         /// <summary>
@@ -138,7 +140,9 @@ namespace AIO.Core.Mcp
                 ["get_execution_result"] = GetExecutionResultAsync,
                 ["cancel_execution"] = CancelExecutionAsync,
                 ["inspect_execution"] = InspectExecutionAsync,
-                ["get_platform_status"] = GetPlatformStatusAsync
+                ["get_platform_status"] = GetPlatformStatusAsync,
+                ["get_stage"] = GetStageAsync,
+                ["set_stage"] = SetStageAsync
             };
 
             // Build immutable tool metadata (title, description, JSON input schema) once.
@@ -487,8 +491,18 @@ namespace AIO.Core.Mcp
                     Schema(("execution_id", "string", "Execution identifier.", true))),
                 ["get_platform_status"] = new(
                     "Get Platform Status",
-                    "Get runtime version, storage and project paths, plugin states, registry counts, loaded skills and diagnostics.",
-                    Schema())
+                    "Get runtime version, storage and project paths, plugin states, registry counts, loaded skills, current stage and diagnostics.",
+                    Schema()),
+                ["get_stage"] = new(
+                    "Get Stage",
+                    "Get the active workflow stage with its instruction, considerations, navigation metadata and all configured stages. Stages orchestrate what the LLM must do at each phase.",
+                    Schema()),
+                ["set_stage"] = new(
+                    "Set Stage",
+                    "Change the active workflow stage by stage name or with action next, previous or reset. Use only when the current stage's instruction and considerations are complete.",
+                    Schema(
+                        ("stage", "string", "Target stage name (case-insensitive).", false),
+                        ("action", "string", "Navigation action: next, previous or reset.", false)))
             };
         }
     }

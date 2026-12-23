@@ -6,6 +6,7 @@ using AIO.Core.Plugins;
 using AIO.Core.Project;
 using AIO.Core.Registries;
 using AIO.Core.Session;
+using AIO.Core.Stages;
 using AIO.Sdk;
 using AIO.Sdk.Eventing;
 
@@ -107,6 +108,12 @@ namespace AIO.Core
         public required SessionState Session { get; init; }
 
         /// <summary>
+        /// Gets the stage manager that loads and tracks the workflow stages guiding the model.
+        /// </summary>
+        /// <value>The loaded stage manager for the current project and user configuration.</value>
+        public required StageManager Stages { get; init; }
+
+        /// <summary>
         /// Gets the core MCP tools exposed by the runtime.
         /// </summary>
         /// <value>The core toolset, assigned after the runtime is constructed.</value>
@@ -182,6 +189,7 @@ namespace AIO.Core
             // Build logging and project state next so subsequent components can report diagnostics.
             var logger = AioLogger.Create(storage, globalConfig.Runtime.LogLevel);
             var projectConfig = ProjectConfig.LoadOrCreate(workingDirectory);
+            var stages = StageManager.Load(storage, logger, projectConfig.RootDirectory);
             var project = new ProjectContext(projectConfig);
             var permissions = new PermissionPolicy(globalConfig, projectConfig);
             var registries = new PlatformRegistries(permissions, CoreTools.ReservedToolNames);
@@ -215,6 +223,7 @@ namespace AIO.Core
                 ProjectIntelligence = projectIntelligence,
                 Executions = executions,
                 Session = session,
+                Stages = stages,
                 EventBus = AioEventBus.Shared,
                 StartedAt = DateTimeOffset.UtcNow
             };

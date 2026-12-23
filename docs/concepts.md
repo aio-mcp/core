@@ -37,6 +37,10 @@ Plugins can enrich results they did not produce. For example, security, quality 
 
 Plugins can also notify each other through the shared event bus exposed by the CLI as `IPluginContext.Events`. The host publishes plugin lifecycle events, and plugins publish their own domain events — for example, Code Intelligence publishes a code generation event after modifying source. Events are notifications: enrichment and direct capability calls are used when an operation needs a result. See [Event Bus]({{ '/events/' | relative_url }}).
 
+## Workflow stages
+
+AIO MCP orchestrates the model's workflow through configurable stages (global `~/.aio-mcp/stages.json`, project `.aio-mcp.json`). The initial MCP instructions state the MCP-first priority and the active stage's instruction and considerations; `get_stage`, `set_stage` and `aio://stages` expose and update the stage state. See [Workflow Stages]({{ '/stages/' | relative_url }}).
+
 ## Project intelligence
 
 AIO MCP understands the project it is operating in: structure, languages, frameworks, dependencies, build systems, tests, version control and project conventions. That context is cached, updated incrementally and shared with plugins.

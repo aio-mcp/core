@@ -876,6 +876,7 @@ namespace AIO.Core.Mcp
                     ["pluginResources"] = _runtime.Registries.Resources.All().Count
                 },
                 ["loadedSkills"] = ProjectIntelligence.ToJsonArray(_runtime.Session.SnapshotLoadedSkills()),
+                ["stage"] = _runtime.Stages.ToSummaryJson(),
                 // Include a short recent-execution window for operational awareness.
                 ["recentExecutions"] = _runtime.Executions.ListRecent(5),
                 ["diagnostics"] = diagnostics

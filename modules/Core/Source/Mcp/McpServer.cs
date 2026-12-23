@@ -791,7 +791,9 @@ namespace AIO.Core.Mcp
             var resources = new JsonArray
             {
                 CoreResource("aio://instructions", "Server Instructions", "Server Instructions",
-                    "Dynamic model guidance: discovery and narrowing workflow plus the launched project's directories, files, file types and relevant skills."),
+                    "Dynamic model guidance: MCP-first orchestration directive, active workflow stage plus the discovery and narrowing workflow and the launched project's directories, files, file types and relevant skills."),
+                CoreResource("aio://stages", "Workflow Stages", "Workflow Stages",
+                    "Active workflow stage with its instruction and considerations, all configured stages and stage configuration paths."),
                 CoreResource("aio://project/context", "Project Context", "Project Context",
                     "Cached project structure, languages, frameworks, dependencies, tests, VCS and plugin contributions."),
                 CoreResource("aio://catalog/categories", "Task Category Catalogue", "Task Categories",
@@ -954,6 +956,7 @@ namespace AIO.Core.Mcp
                     {
                         ["instructions"] = await ServerInstructions.BuildAsync(_runtime, cancellationToken)
                     }),
+                    "aio://stages" => JsonResource(uri, _runtime.Stages.ToJson()),
                     "aio://project/context" => JsonResource(uri,
                         await _runtime.ProjectIntelligence.GetContextAsync(_runtime.GlobalConfig.Runtime, refresh: false, cancellationToken)),
                     "aio://catalog/categories" => JsonResource(uri, BuildCategoryCatalogue()),

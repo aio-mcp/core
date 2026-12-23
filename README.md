@@ -65,6 +65,7 @@ Plugins live in their own repositories. This repository contains the CLI/runtime
 - **Event bus** — plugins publish and subscribe to shared events through `IPluginContext.Events`.
 - **Project context** — project structure, languages, dependencies and tests are shared across capabilities.
 - **Permissions** — capabilities declare what access they need, and policy decides what is granted.
+- **MCP-first orchestration and workflow stages** — server instructions direct the LLM to consult AIO MCP first at every stage, load global/project stage configuration from `~/.aio-mcp/stages.json` and `.aio-mcp.json`, and expose `get_stage`, `set_stage` and `aio://stages` so research, plan, implementation, validation and delivery follow a configurable workflow.
 
 ## Build a plugin
 
@@ -78,6 +79,7 @@ The [plugin guide](https://aio-mcp.github.io/core/plugins/) walks through creati
 - [Core Concepts](https://aio-mcp.github.io/core/concepts/)
 - [Building Plugins](https://aio-mcp.github.io/core/plugins/)
 - [Plugin Recipes](https://aio-mcp.github.io/core/plugins/recipes/)
+- [Workflow Stages](https://aio-mcp.github.io/core/stages/)
 - [Event Bus](https://aio-mcp.github.io/core/events/)
 
 ## Contributing

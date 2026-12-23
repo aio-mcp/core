@@ -76,6 +76,10 @@ See the [installation guide]({{ '/install/' | relative_url }}) for full setup, o
     <span class="link-row-title">Core Concepts</span>
     <span class="link-row-desc">Capabilities, categories, skills, execution and enrichment.</span>
   </a>
+  <a class="link-row" href="{{ '/stages/' | relative_url }}">
+    <span class="link-row-title">Workflow Stages</span>
+    <span class="link-row-desc">Configure research, plan, implement, validate and deliver stages.</span>
+  </a>
   <a class="link-row" href="{{ '/plugins/' | relative_url }}">
     <span class="link-row-title">Building Plugins</span>
     <span class="link-row-desc">Create a plugin, add a manifest and install it locally.</span>
