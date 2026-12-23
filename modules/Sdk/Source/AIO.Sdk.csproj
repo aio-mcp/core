@@ -6,7 +6,7 @@
         <Nullable>enable</Nullable>
         <RootNamespace>AIO.Sdk</RootNamespace>
         <PackageId>AIO.Sdk</PackageId>
-        <Version>0.0.8</Version>
+        <Version>0.0.9</Version>
         <Title>AIO MCP Plugin SDK</Title>
         <Description>Public plugin SDK for the AIO MCP platform: plugin lifecycle, capabilities, task categories, file types and handlers, skills, result enrichment, context providers, tools, and resources.</Description>
         <Authors>aio-mcp</Authors>
