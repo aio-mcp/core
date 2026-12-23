@@ -240,9 +240,24 @@ namespace AIO.Core.Mcp
         /// }
         /// </code>
         /// </example>
-        private Task<ToolCallOutcome> PrepareTaskAsync(JsonElement args, CancellationToken cancellationToken)
+        private async Task<ToolCallOutcome> PrepareTaskAsync(JsonElement args, CancellationToken cancellationToken)
         {
             var description = RequireString(args, "description").Trim();
+
+            // Establish actual project context; new/empty projects may supply an explicit stack.
+            var projectContext = await _runtime.ProjectIntelligence.GetContextAsync(
+                _runtime.GlobalConfig.Runtime, refresh: false, cancellationToken);
+            JsonObject? explicitStack = null;
+            if (args.TryGetProperty("stack", out var stackElement) &&
+                stackElement.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+            {
+                if (stackElement.ValueKind != JsonValueKind.Object)
+                {
+                    throw new AioToolException("invalid_arguments", "Argument 'stack' must be a JSON object.");
+                }
+
+                explicitStack = JsonNode.Parse(stackElement.GetRawText()) as JsonObject;
+            }
 
             // Normalize optional context into plain text: strings are used directly, objects/primitives
             // are captured as raw JSON so the entire supplied context is searchable.
@@ -422,12 +437,59 @@ namespace AIO.Core.Mcp
             var workflow = BuildSuggestedWorkflow(topCapabilities.Select(c => c.Capability).ToList());
             var taskId = "task_" + Guid.NewGuid().ToString("N");
             var createdAt = DateTimeOffset.UtcNow;
+            var recommendedSkillIds = topSkills.Select(candidate => candidate.Skill.Descriptor.Id).ToList();
+
+            // A new prepared task always starts a fresh lifecycle at the first stage so coding work
+            // cannot inherit implementation authority from a previous task or mid-workflow state.
+            var stageReset = false;
+            if (_runtime.Stages.Count > 1 && _runtime.Stages.CurrentIndex != 0)
+            {
+                _runtime.Stages.Reset();
+                _runtime.Workflow.Reset();
+                _runtime.Workflow.OnStageEntered();
+                stageReset = true;
+            }
+
+            _runtime.Workflow.BeginTask(taskId, description, projectContext, explicitStack, recommendedSkillIds);
+            var workflowStatus = _runtime.Workflow.ToJson();
+            var stage = _runtime.Stages.Current;
             var plan = new JsonObject
             {
                 ["taskId"] = taskId,
                 ["description"] = description,
                 ["contextProvided"] = contextText.Length > 0,
                 ["createdAt"] = createdAt.ToString("O"),
+                ["stageReset"] = stageReset,
+                ["authority"] = new JsonObject
+                {
+                    ["coordinator"] = "AIO-MCP",
+                    ["codingAuthority"] = "aio.code-intelligence",
+                    ["roles"] = new JsonArray(
+                        "AIO-MCP coordinates the software development lifecycle and validates stage gates.",
+                        "CodeIntelligence owns coding-project identification, source understanding and targeted code changes.",
+                        "Skills provide mandatory specialist guidance discovered and loaded during research.",
+                        "The LLM reasons, decides and executes inside this workflow.")
+                },
+                ["stage"] = new JsonObject
+                {
+                    ["stageName"] = stage.StageName,
+                    ["index"] = _runtime.Stages.CurrentIndex,
+                    ["instruction"] = stage.Instruction,
+                    ["considerations"] = ProjectIntelligence.ToJsonArray(stage.Considerations)
+                },
+                ["technologyStack"] = workflowStatus["technologyStack"]?.DeepClone(),
+                ["workflow"] = workflowStatus.DeepClone(),
+                ["skillDiscovery"] = new JsonObject
+                {
+                    ["mandatory"] = true,
+                    ["discovered"] = workflowStatus["skillsDiscovered"]?.DeepClone() ?? false,
+                    ["rankingProvided"] = true,
+                    ["recommendedSkillIds"] = ProjectIntelligence.ToJsonArray(recommendedSkillIds),
+                    ["requiredSkillPool"] = workflowStatus["requiredSkillPool"]?.DeepClone(),
+                    ["minimumRelevantSkills"] = workflowStatus["skillsRequiredToLoad"]?.DeepClone(),
+                    ["loadedSkills"] = workflowStatus["loadedSkills"]?.DeepClone(),
+                    ["languageCoverage"] = workflowStatus["languageSkillCoverage"]?.DeepClone()
+                },
                 // Clone arrays so later tool responses cannot mutate the saved plan copy.
                 ["categories"] = selectedCategories.DeepClone(),
                 ["capabilities"] = capabilitiesJson.DeepClone(),
@@ -436,9 +498,12 @@ namespace AIO.Core.Mcp
                 ["loadedSkills"] = ProjectIntelligence.ToJsonArray(_runtime.Session.SnapshotLoadedSkills()),
                 ["notes"] = ProjectIntelligence.ToJsonArray(
                 [
-                    "Selection is deterministic and based on task text, metadata, tags and categories.",
+                    "AIO-MCP coordinates the lifecycle: comply with get_stage, check_in and set_stage gates; do not skip stages.",
+                    "CodeIntelligence is the authoritative interface for coding work; consult it before generic shell/file tools and use its capabilities whenever they apply.",
+                    "MANDATORY: the technology stack above comes from actual project context; do not infer the stack from wording alone.",
+                    "MANDATORY: call search_skills and load at least two relevant skills (or all available when fewer) with load_skill before advancing from research; follow their instructions throughout the task.",
+                    "Call check_in with evidence and advance with set_stage only when get_stage reports no missingRequirements.",
                     "Use get_capability for input schemas and full metadata before executing a capability.",
-                    "Load recommended skills with load_skill to obtain procedural guidance.",
                     "Pass this taskId when executing capabilities to keep execution traces linked to the plan."
                 ])
             };
@@ -452,7 +517,7 @@ namespace AIO.Core.Mcp
                 Plan = (JsonObject)plan.DeepClone()
             });
 
-            return Task.FromResult(ToolCallOutcome.Ok(plan));
+            return ToolCallOutcome.Ok(plan);
         }
 
         /// <summary>
@@ -559,6 +624,10 @@ namespace AIO.Core.Mcp
         private async Task<ToolCallOutcome> ExecuteCapabilityAsync(JsonElement args, CancellationToken cancellationToken)
         {
             var capabilityId = RequireString(args, "capability_id");
+
+            // Enforce AIO-MCP coding lifecycle gates before a mutating capability can run.
+            var registeredCapability = _runtime.Registries.Capabilities.Get(capabilityId);
+            _runtime.Workflow.ValidateCapabilityExecution(registeredCapability, capabilityId);
 
             // Capability arguments must be a JSON object; clone to detach from the request DOM.
             var capabilityArgs = AioJson.EmptyObject();
@@ -877,6 +946,7 @@ namespace AIO.Core.Mcp
                 },
                 ["loadedSkills"] = ProjectIntelligence.ToJsonArray(_runtime.Session.SnapshotLoadedSkills()),
                 ["stage"] = _runtime.Stages.ToSummaryJson(),
+                ["workflow"] = _runtime.Workflow.ToJson(),
                 // Include a short recent-execution window for operational awareness.
                 ["recentExecutions"] = _runtime.Executions.ListRecent(5),
                 ["diagnostics"] = diagnostics

@@ -393,6 +393,7 @@ namespace AIO.Core.Mcp
                 !string.IsNullOrWhiteSpace(request.Tag),
                 "search_skills",
                 "query, category, capability, file_type or tag");
+            _runtime.Workflow.MarkSkillsDiscovered();
             var hits = _runtime.Registries.Skills.Search(request);
             var total = _runtime.Registries.Skills.CountSearch(request);
             var skills = new JsonArray();
@@ -418,7 +419,8 @@ namespace AIO.Core.Mcp
                 ["count"] = skills.Count,
                 ["offset"] = request.Offset,
                 ["truncated"] = request.Offset + skills.Count < total,
-                ["skills"] = skills
+                ["skills"] = skills,
+                ["workflow"] = _runtime.Workflow.ToSummaryJson()
             }));
         }
 
@@ -507,7 +509,8 @@ namespace AIO.Core.Mcp
                 ["skillId"] = skillId,
                 ["loaded"] = loaded,
                 ["loadedSkillIds"] = ProjectIntelligence.ToJsonArray(allLoaded),
-                ["warnings"] = ProjectIntelligence.ToJsonArray(warnings)
+                ["warnings"] = ProjectIntelligence.ToJsonArray(warnings),
+                ["workflow"] = _runtime.Workflow.ToSummaryJson()
             }));
         }
 
@@ -598,7 +601,10 @@ namespace AIO.Core.Mcp
             var refresh = JsonUtil.GetBool(args, "refresh", false);
             var context = await _runtime.ProjectIntelligence.GetContextAsync(
                 _runtime.GlobalConfig.Runtime, refresh, cancellationToken);
-            return ToolCallOutcome.Ok(context);
+            var snapshot = (JsonObject)context.DeepClone();
+            _runtime.Workflow.MarkProjectContextInspected(snapshot);
+            snapshot["workflow"] = _runtime.Workflow.ToJson();
+            return ToolCallOutcome.Ok(snapshot);
         }
 
         /// <summary>

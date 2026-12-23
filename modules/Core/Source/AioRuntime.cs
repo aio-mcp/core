@@ -7,6 +7,7 @@ using AIO.Core.Project;
 using AIO.Core.Registries;
 using AIO.Core.Session;
 using AIO.Core.Stages;
+using AIO.Core.Workflow;
 using AIO.Sdk;
 using AIO.Sdk.Eventing;
 
@@ -112,6 +113,13 @@ namespace AIO.Core
         /// </summary>
         /// <value>The loaded stage manager for the current project and user configuration.</value>
         public required StageManager Stages { get; init; }
+
+        /// <summary>
+        /// Gets the coordinator that enforces coding lifecycle gates, stack identification,
+        /// skill discovery/loading evidence and check-ins.
+        /// </summary>
+        /// <value>The active workflow coordinator, assigned after runtime construction.</value>
+        public WorkflowCoordinator Workflow { get; internal set; } = null!;
 
         /// <summary>
         /// Gets the core MCP tools exposed by the runtime.
@@ -228,7 +236,8 @@ namespace AIO.Core
                 StartedAt = DateTimeOffset.UtcNow
             };
 
-            // Core tools need a reference to the runtime, so they are created after construction.
+            // Core tools and workflow coordination need a reference to the runtime, so they are created after construction.
+            runtime.Workflow = new WorkflowCoordinator(runtime);
             runtime.Tools = new CoreTools(runtime);
 
             // Emit a single startup summary line for diagnostics and support bundles.

@@ -151,6 +151,26 @@ namespace AIO.Core.Stages
         /// <summary>Gets the number of configured stages.</summary>
         public int Count => _stages.Count;
 
+        /// <summary>Attempts to resolve a stage name to its zero-based index.</summary>
+        /// <param name="stageName">The stage name to look up case-insensitively.</param>
+        /// <param name="index">Receives the stage index when found; otherwise -1.</param>
+        /// <returns><see langword="true"/> when the stage exists; otherwise <see langword="false"/>.</returns>
+        public bool TryGetStageIndex(string stageName, out int index)
+        {
+            if (string.IsNullOrWhiteSpace(stageName))
+            {
+                index = -1;
+                return false;
+            }
+
+            lock (_gate)
+            {
+                index = _stages.FindIndex(stage =>
+                    string.Equals(stage.StageName, stageName.Trim(), StringComparison.OrdinalIgnoreCase));
+                return index >= 0;
+            }
+        }
+
         /// <summary>Gets the currently active stage.</summary>
         public StageDefinition Current
         {

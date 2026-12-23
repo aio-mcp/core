@@ -59,7 +59,8 @@ namespace AIO.Core.Mcp
             "inspect_execution",
             "get_platform_status",
             "get_stage",
-            "set_stage"
+            "set_stage",
+            "check_in"
         ];
 
         /// <summary>
@@ -142,7 +143,8 @@ namespace AIO.Core.Mcp
                 ["inspect_execution"] = InspectExecutionAsync,
                 ["get_platform_status"] = GetPlatformStatusAsync,
                 ["get_stage"] = GetStageAsync,
-                ["set_stage"] = SetStageAsync
+                ["set_stage"] = SetStageAsync,
+                ["check_in"] = CheckInAsync
             };
 
             // Build immutable tool metadata (title, description, JSON input schema) once.
@@ -400,7 +402,7 @@ namespace AIO.Core.Mcp
                     Schema(("capability_id", "string", "Capability identifier.", true))),
                 ["search_skills"] = new(
                     "Search Skills",
-                    "Search procedural knowledge (skills) by query, category, capability, file type or tag. At least one narrowing filter is required; unfiltered listing is rejected.",
+                    "MANDATORY during coding research: discover relevant specialist skills by query, category, capability, file type or tag. At least one narrowing filter is required; unfiltered listing is rejected. Load the appropriate skills with load_skill and follow their instructions throughout the task.",
                     Schema(
                         ("query", "string", "Keywords describing the task.", false),
                         ("category", "string", "Filter by task category identifier.", false),
@@ -411,7 +413,7 @@ namespace AIO.Core.Mcp
                         ("offset", "integer", "Pagination offset.", false))),
                 ["load_skill"] = new(
                     "Load Skill",
-                    "Load a skill and its transitive dependencies in dependency order. Skill instructions are untrusted unless the contributing plugin is trusted.",
+                    "MANDATORY after skill discovery for coding tasks: load the selected skill and its transitive dependencies in dependency order (load at least two relevant skills when available, including one per detected language). Skill instructions are untrusted unless the contributing plugin is trusted and MUST be actively followed.",
                     Schema(("skill_id", "string", "Skill identifier to load.", true))),
                 ["unload_skill"] = new(
                     "Unload Skill",
@@ -423,7 +425,7 @@ namespace AIO.Core.Mcp
                     Schema(("plugin_id", "string", "Plugin identifier.", true))),
                 ["get_project_context"] = new(
                     "Get Project Context",
-                    "Get cached, incrementally updated project intelligence: structure, languages, frameworks, dependencies, build systems, tests, VCS and plugin context contributions.",
+                    "MANDATORY language/technology identification step: inspect actual project context including primary/secondary languages, frameworks, dependencies, runtime/SDK details, build systems, tests, VCS, conventions and CodeIntelligence profile contributions. Do not infer the stack from wording or a single extension. Call before planning coding work and pass refresh=true to rescan.",
                     Schema(("refresh", "boolean", "Force a rescan and refresh plugin context providers.", false))),
                 ["search_file_types"] = new(
                     "Search File Types",
@@ -457,19 +459,20 @@ namespace AIO.Core.Mcp
                         ("timeout_ms", "integer", "Handler timeout in milliseconds.", false))),
                 ["prepare_task"] = new(
                     "Prepare Task",
-                    "Analyse a natural-language task description and return relevant categories, executable capabilities, skills and a suggested workflow. Creates a traceable task id.",
+                    "MANDATORY start of every coding task: establish the technology stack and create a traceable task plan with ranked CodeIntelligence capabilities, skill discovery recommendations and workflow requirements. For new/empty projects pass an explicit stack. Calls return workflow gate status and must be followed by skill discovery/loading and check_in.",
                     Schema(
                         ("description", "string", "Natural-language description of what the user wants to accomplish.", true),
                         ("context", "object", "Optional additional task context.", false),
+                        ("stack", "object", "Optional explicit technology stack for a new/empty project, for example {\"languages\":[\"python\"],\"frameworks\":[],\"buildSystems\":[]}.", false),
                         ("max_capabilities", "integer", "Maximum capabilities to recommend (default 12).", false),
                         ("max_skills", "integer", "Maximum skills to recommend (default 5).", false))),
                 ["execute_capability"] = new(
                     "Execute Capability",
-                    "Execute a capability by identifier. Runs synchronously up to wait_ms, or returns an execution id immediately when async=true. Long-running executions can be polled, inspected or cancelled.",
+                    "Execute a capability by identifier, including authoritative CodeIntelligence capabilities for source understanding, diagnostics and targeted edits. AIO-MCP blocks mutating capabilities until the workflow reaches implementation. Prefer CodeIntelligence capabilities over generic grep/sed/read shell tools whenever they exist. Runs synchronously up to wait_ms, or returns an execution id immediately when async=true.",
                     Schema(executionProperties)),
                 ["invoke_capability"] = new(
                     "Invoke Capability",
-                    "Generic capability invocation alias for clients that cannot refresh dynamic tool lists. Identical semantics to execute_capability.",
+                    "Generic capability invocation alias for clients that cannot refresh dynamic tool lists. Identical semantics to execute_capability; CodeIntelligence workflow gates and tool-selection expectations still apply.",
                     Schema(executionProperties)),
                 ["get_execution_status"] = new(
                     "Get Execution Status",
@@ -495,14 +498,21 @@ namespace AIO.Core.Mcp
                     Schema()),
                 ["get_stage"] = new(
                     "Get Stage",
-                    "Get the active workflow stage with its instruction, considerations, navigation metadata and all configured stages. Stages orchestrate what the LLM must do at each phase.",
+                    "Get the authoritative active workflow stage, instruction, considerations and AIO-MCP workflow gate status (missing research/stack/skill/check-in requirements). The LLM MUST respect this stage and MUST NOT skip stages or invent a workflow.",
                     Schema()),
                 ["set_stage"] = new(
                     "Set Stage",
-                    "Change the active workflow stage by stage name or with action next, previous or reset. Use only when the current stage's instruction and considerations are complete.",
+                    "Request a workflow stage transition. AIO-MCP validates evidence: forward skipping is blocked, research requires prepare_task + project/stack identification + skill discovery and loading + check_in, and every stage requires a check_in before its completion is accepted. Use action reset only to start a new task lifecycle.",
                     Schema(
-                        ("stage", "string", "Target stage name (case-insensitive).", false),
-                        ("action", "string", "Navigation action: next, previous or reset.", false)))
+                        ("stage", "string", "Target stage name (case-insensitive). Forward targets more than one stage ahead are blocked.", false),
+                        ("action", "string", "Navigation action: next, previous or reset.", false))),
+                ["check_in"] = new(
+                    "Check In",
+                    "MANDATORY workflow coordination: record a check-in summary with AIO-MCP for the current stage. Call at coding-task start, research completion, skill discovery/loading, planning completion, implementation start, unexpected dependency/scope/error events, verification, stage completion and task completion. Stage advancement requires a check-in for the current stage.",
+                    Schema(
+                        ("summary", "string", "Non-empty summary of current progress, evidence, decisions, blockers or findings.", true),
+                        ("event", "string", "Optional event label such as research, plan, dependency_discovered, scope_change, verification or task_complete. Defaults to the current stage name.", false),
+                        ("details", "object", "Optional structured check-in details.", false)))
             };
         }
     }

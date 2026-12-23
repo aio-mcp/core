@@ -6,49 +6,23 @@ using AIO.Core.Utilities;
 namespace AIO.Core.Mcp
 {
     /// <summary>
-    /// Stage-management core tool handlers: inspect the active workflow stage and move between the
-    /// configured stages that orchestrate model behaviour.
+    /// Stage-management and workflow check-in core tool handlers. AIO-MCP validates evidence,
+    /// blocks skipped transitions and exposes current gate requirements to the model.
     /// </summary>
-    /// <remarks>
-    /// Stage configuration is loaded at runtime startup from the global stage file and project
-    /// override; these handlers only read the active state or move within the loaded stage list.
-    /// </remarks>
     public sealed partial class CoreTools
     {
-        /// <summary>
-        /// Handles the <c>get_stage</c> tool, returning the active stage's instruction and
-        /// considerations plus all configured stages and configuration source details.
-        /// </summary>
-        /// <param name="args">JSON arguments; currently unused.</param>
-        /// <param name="cancellationToken">Unused cancellation token, kept for uniform handler signature.</param>
-        /// <returns>A success outcome containing the stage-manager JSON payload.</returns>
-        /// <example>
-        /// <code>
-        /// {}
-        /// </code>
-        /// </example>
+        /// <summary>Handles <c>get_stage</c>, returning the current stage and workflow gate state.</summary>
         private Task<ToolCallOutcome> GetStageAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            return Task.FromResult(ToolCallOutcome.Ok(_runtime.Stages.ToJson()));
+            var payload = _runtime.Stages.ToJson();
+            payload["workflow"] = _runtime.Workflow.ToJson();
+            return Task.FromResult(ToolCallOutcome.Ok(payload));
         }
 
         /// <summary>
-        /// Handles the <c>set_stage</c> tool, changing the active stage by name or by relative
-        /// navigation action and returning the new active stage payload.
+        /// Handles <c>set_stage</c>. Forward transitions are validated by the workflow coordinator;
+        /// skipping stages or advancing without required evidence is rejected.
         /// </summary>
-        /// <param name="args">JSON arguments containing optional <c>stage</c> or <c>action</c>.</param>
-        /// <param name="cancellationToken">Unused cancellation token, kept for uniform handler signature.</param>
-        /// <returns>A success outcome containing the active stage payload plus change metadata.</returns>
-        /// <exception cref="AioToolException">
-        /// Thrown with <c>invalid_arguments</c> for missing/ambiguous/invalid arguments or
-        /// <c>stage_not_found</c> when a named stage does not exist.
-        /// </exception>
-        /// <example>
-        /// <code>
-        /// { "stage": "plan" }
-        /// { "action": "next" }
-        /// </code>
-        /// </example>
         private Task<ToolCallOutcome> SetStageAsync(JsonElement args, CancellationToken cancellationToken)
         {
             var stageName = JsonUtil.GetString(args, "stage");
@@ -64,41 +38,105 @@ namespace AIO.Core.Mcp
             if (!hasStage && !hasAction)
             {
                 throw new AioToolException("invalid_arguments",
-                    "Provide 'stage' (a stage name) or 'action' (next, previous or reset). Use get_stage to see available stages.");
+                    "Provide 'stage' (a stage name) or 'action' (next, previous or reset). Use get_stage to see available stages and missing requirements.");
             }
 
-            StageSelection selection;
+            var currentIndex = _runtime.Stages.CurrentIndex;
+            var stageCount = _runtime.Stages.Count;
+            var normalizedAction = hasAction ? action!.Trim().ToLowerInvariant() : null;
+            var isReset = normalizedAction == "reset";
+            int targetIndex;
             string requested;
-            try
+            if (hasStage)
             {
-                if (hasStage)
+                requested = stageName!.Trim();
+                if (!_runtime.Stages.TryGetStageIndex(requested, out targetIndex))
                 {
-                    requested = stageName!.Trim();
-                    selection = _runtime.Stages.SelectStage(requested);
-                }
-                else
-                {
-                    requested = action!.Trim().ToLowerInvariant();
-                    selection = requested switch
-                    {
-                        "next" => _runtime.Stages.MoveNext(),
-                        "previous" or "prev" => _runtime.Stages.MovePrevious(),
-                        "reset" => _runtime.Stages.Reset(),
-                        _ => throw new AioToolException("invalid_arguments",
-                            "Argument 'action' must be one of: next, previous or reset.")
-                    };
+                    var available = string.Join(", ", _runtime.Stages.Stages.Select(stage => stage.StageName));
+                    throw new AioToolException("stage_not_found",
+                        $"Stage '{requested}' was not found. Available stages: {available}.");
                 }
             }
-            catch (KeyNotFoundException ex)
+            else
             {
-                throw new AioToolException("stage_not_found", ex.Message);
+                requested = normalizedAction!;
+                targetIndex = normalizedAction switch
+                {
+                    "next" => Math.Min(currentIndex + 1, stageCount - 1),
+                    "previous" or "prev" => Math.Max(currentIndex - 1, 0),
+                    "reset" => 0,
+                    _ => throw new AioToolException("invalid_arguments",
+                        "Argument 'action' must be one of: next, previous or reset.")
+                };
+            }
+
+            _runtime.Workflow.ValidateStageTransition(targetIndex, isReset);
+            StageSelection selection;
+            if (isReset)
+            {
+                selection = _runtime.Stages.Reset();
+                _runtime.Workflow.Reset();
+            }
+            else if (hasStage)
+            {
+                selection = _runtime.Stages.SelectStage(requested);
+            }
+            else if (normalizedAction == "next")
+            {
+                selection = _runtime.Stages.MoveNext();
+            }
+            else
+            {
+                selection = _runtime.Stages.MovePrevious();
+            }
+
+            if (selection.Changed)
+            {
+                _runtime.Workflow.OnStageEntered();
             }
 
             var payload = _runtime.Stages.ToJson();
             payload["changed"] = selection.Changed;
             payload["previousStageName"] = selection.PreviousStageName;
             payload["requested"] = requested;
+            if (!isReset && !hasStage)
+            {
+                payload["action"] = normalizedAction;
+            }
+
+            payload["workflow"] = _runtime.Workflow.ToJson();
             return Task.FromResult(ToolCallOutcome.Ok(payload));
+        }
+
+        /// <summary>Handles <c>check_in</c>, recording mandatory workflow coordination evidence.</summary>
+        private Task<ToolCallOutcome> CheckInAsync(JsonElement args, CancellationToken cancellationToken)
+        {
+            var summary = RequireString(args, "summary").Trim();
+            var eventName = JsonUtil.GetString(args, "event");
+            if (string.IsNullOrWhiteSpace(eventName))
+            {
+                eventName = _runtime.Stages.Current.StageName;
+            }
+
+            JsonObject? details = null;
+            if (args.TryGetProperty("details", out var detailsElement) &&
+                detailsElement.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+            {
+                if (detailsElement.ValueKind != JsonValueKind.Object)
+                {
+                    throw new AioToolException("invalid_arguments", "Argument 'details' must be a JSON object.");
+                }
+
+                details = JsonNode.Parse(detailsElement.GetRawText()) as JsonObject;
+            }
+
+            var record = _runtime.Workflow.RecordCheckIn(eventName.Trim(), summary, details);
+            return Task.FromResult(ToolCallOutcome.Ok(new JsonObject
+            {
+                ["recorded"] = true,
+                ["checkIn"] = record,
+                ["workflow"] = _runtime.Workflow.ToJson()
+            }));
         }
     }
 }
