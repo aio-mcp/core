@@ -97,6 +97,13 @@ namespace AIO.Core
         public required ProjectIntelligence ProjectIntelligence { get; init; }
 
         /// <summary>
+        /// Gets the goal and dependency intelligence service used to turn natural-language tasks into
+        /// conservative, dependency-aware capability and skill shortlists.
+        /// </summary>
+        /// <value>The task intelligence service, assigned after runtime construction.</value>
+        public TaskIntelligence TaskIntelligence { get; internal set; } = null!;
+
+        /// <summary>
         /// Gets the execution engine used to run capability invocations.
         /// </summary>
         /// <value>The execution engine for the runtime.</value>
@@ -237,6 +244,7 @@ namespace AIO.Core
             };
 
             // Core tools and workflow coordination need a reference to the runtime, so they are created after construction.
+            runtime.TaskIntelligence = new TaskIntelligence(runtime);
             runtime.Workflow = new WorkflowCoordinator(runtime);
             runtime.Tools = new CoreTools(runtime);
 

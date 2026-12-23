@@ -25,8 +25,8 @@ namespace AIO.Core.Mcp
         /// </summary>
         private Task<ToolCallOutcome> SetStageAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var stageName = JsonUtil.GetString(args, "stage");
-            var action = JsonUtil.GetString(args, "action");
+            var stageName = GetStringArgument(args, "stage", "stage_name", "stageName", "to", "target");
+            var action = GetStringArgument(args, "action", "op", "direction");
             var hasStage = !string.IsNullOrWhiteSpace(stageName);
             var hasAction = !string.IsNullOrWhiteSpace(action);
 
@@ -53,8 +53,12 @@ namespace AIO.Core.Mcp
                 if (!_runtime.Stages.TryGetStageIndex(requested, out targetIndex))
                 {
                     var available = string.Join(", ", _runtime.Stages.Stages.Select(stage => stage.StageName));
-                    throw new AioToolException("stage_not_found",
-                        $"Stage '{requested}' was not found. Available stages: {available}.");
+                    throw NotFoundWithSuggestions(
+                        "stage_not_found",
+                        "Stage",
+                        requested,
+                        $"Available stages: {available}.",
+                        StageCandidates());
                 }
             }
             else
@@ -111,32 +115,167 @@ namespace AIO.Core.Mcp
         /// <summary>Handles <c>check_in</c>, recording mandatory workflow coordination evidence.</summary>
         private Task<ToolCallOutcome> CheckInAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var summary = RequireString(args, "summary").Trim();
-            var eventName = JsonUtil.GetString(args, "event");
+            var summary = RequireString(args, "summary", "message", "note", "text", "evidence").Trim();
+            var eventName = GetStringArgument(args, "event", "event_name", "eventName", "type");
             if (string.IsNullOrWhiteSpace(eventName))
             {
                 eventName = _runtime.Stages.Current.StageName;
             }
 
             JsonObject? details = null;
-            if (args.TryGetProperty("details", out var detailsElement) &&
+            if (TryGetArgument(args, out var detailsElement, "details", "data", "metadata", "context") &&
                 detailsElement.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
             {
-                if (detailsElement.ValueKind != JsonValueKind.Object)
+                if (detailsElement.ValueKind == JsonValueKind.Object)
                 {
-                    throw new AioToolException("invalid_arguments", "Argument 'details' must be a JSON object.");
+                    details = JsonNode.Parse(detailsElement.GetRawText()) as JsonObject;
+                }
+                else if (detailsElement.ValueKind == JsonValueKind.String)
+                {
+                    try
+                    {
+                        details = JsonNode.Parse(detailsElement.GetString() ?? "") as JsonObject;
+                    }
+                    catch (JsonException)
+                    {
+                        details = null;
+                    }
                 }
 
-                details = JsonNode.Parse(detailsElement.GetRawText()) as JsonObject;
+                if (details is null)
+                {
+                    throw new AioToolException(
+                        "invalid_arguments",
+                        "Argument 'details' must be a JSON object or a string containing a JSON object.");
+                }
+            }
+
+            // Structured shortlist amendments let the model explicitly extend the binding tool
+            // shortlist when a new capability is genuinely required, instead of silently deviating.
+            JsonObject? shortlistAmendment = null;
+            if (details is not null)
+            {
+                var add = ReadDetailsStringArray(details, "toolShortlistAdd", "tool_shortlist_add", "shortlistAdd");
+                var remove = ReadDetailsStringArray(details, "toolShortlistRemove", "tool_shortlist_remove", "shortlistRemove");
+                var set = ReadDetailsStringArray(details, "toolShortlistSet", "tool_shortlist_set", "shortlistSet");
+                if (add is { Count: > 0 } || remove is { Count: > 0 } || set is not null)
+                {
+                    var reason = TryGetString(details, "reason", "shortlistReason", "shortlist_reason");
+                    shortlistAmendment = _runtime.Workflow.AmendToolShortlist(add, remove, set, reason);
+                }
             }
 
             var record = _runtime.Workflow.RecordCheckIn(eventName.Trim(), summary, details);
-            return Task.FromResult(ToolCallOutcome.Ok(new JsonObject
+            var result = new JsonObject
             {
                 ["recorded"] = true,
                 ["checkIn"] = record,
                 ["workflow"] = _runtime.Workflow.ToJson()
-            }));
+            };
+            if (shortlistAmendment is not null)
+            {
+                result["shortlistAmendment"] = shortlistAmendment.DeepClone();
+            }
+
+            return Task.FromResult(ToolCallOutcome.Ok(result));
+        }
+
+        private static List<string>? ReadDetailsStringArray(JsonObject details, params string[] propertyNames)
+        {
+            var node = FindDetailsNode(details, propertyNames);
+            if (node is null)
+            {
+                return null;
+            }
+
+            var values = new List<string>();
+            if (node is JsonArray array)
+            {
+                foreach (var item in array)
+                {
+                    var text = ReadFlexibleString(item);
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        values.Add(text.Trim());
+                    }
+                }
+
+                return values;
+            }
+
+            var single = ReadFlexibleString(node);
+            if (!string.IsNullOrWhiteSpace(single))
+            {
+                values.Add(single.Trim());
+                return values;
+            }
+
+            return null;
+        }
+
+        private static string? TryGetString(JsonObject details, params string[] propertyNames)
+        {
+            var node = FindDetailsNode(details, propertyNames);
+            return node is null ? null : ReadFlexibleString(node)?.Trim();
+        }
+
+        private static JsonNode? FindDetailsNode(JsonObject details, params string[] propertyNames)
+        {
+            foreach (var propertyName in propertyNames)
+            {
+                if (details.TryGetPropertyValue(propertyName, out var node) && node is not null)
+                {
+                    return node;
+                }
+
+                var normalized = NormalizeDetailKey(propertyName);
+                foreach (var pair in details)
+                {
+                    if (pair.Value is not null &&
+                        string.Equals(NormalizeDetailKey(pair.Key), normalized, StringComparison.Ordinal))
+                    {
+                        return pair.Value;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private static string? ReadFlexibleString(JsonNode? node)
+        {
+            if (node is JsonValue value)
+            {
+                if (value.TryGetValue<string>(out var text))
+                {
+                    return text;
+                }
+
+                if (value.TryGetValue<int>(out var number))
+                {
+                    return number.ToString();
+                }
+            }
+
+            if (node is JsonObject obj)
+            {
+                foreach (var key in new[] { "id", "value", "name" })
+                {
+                    var nested = FindDetailsNode(obj, key);
+                    var text = ReadFlexibleString(nested);
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        return text;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private static string NormalizeDetailKey(string key)
+        {
+            return new string(key.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
         }
     }
 }

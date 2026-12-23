@@ -610,12 +610,12 @@ namespace AIO.Core.Stages
         [
             new StageDefinition(
                 "research",
-                "Research the task before acting. Understand the user's goal and success criteria, consult AIO-MCP for project context, capabilities, skills and tools, and inspect the codebase facts needed to act safely. Identify required tools and unknowns. Do not implement or edit yet.",
+                "Research the task before acting. Understand the user's goal and success criteria, ask what installed plugins/capabilities could help solve the task, consult AIO-MCP for project context, capabilities, skills and tools, and inspect the codebase facts needed to act safely. Identify required and useful optional tools, skills and unknown dependencies. Do not implement or edit yet.",
                 [
-                    "Restate the goal, scope and success criteria; note missing information.",
-                    "Use AIO-MCP first: get_project_context, prepare_task, search_capabilities, search_skills and relevant capabilities, tools or file handlers.",
-                    "Research required tools, skills and dependencies and verify they are actually available.",
-                    "Inspect relevant code, files and constraints; capture facts, risks and assumptions."
+                    "Restate the concrete user goal, inferred task type, scope and success criteria; state assumptions and note only genuinely missing information.",
+                    "Ask: what installed plugins/capabilities could solve this task (useful helpers, not only strict dependencies)? Search task categories, capabilities, skills and plugins organically; use AIO-MCP first, then get_project_context for real stack and dependencies, then prepare_task with task_type + a conservative tool_shortlist/shortlist_skills. If installed plugins do not cover a useful need, load the internal aio-official-plugins skill / use aio.plugin.official.search to find official aio-mcp plugins and ask the user whether they want to use any (host-only feature; never third-party).",
+                    "Research required tools, skills and dependency closure (capability Requires/OptionalRequires, skill RequiredCapabilities, plugin manifest dependencies, matched project dependencies) and verify they are actually available; prefer AIO MCP capabilities over generic tools.",
+                    "Abide by the prepared binding toolShortlist and hotPath; inspect relevant code, files and constraints with CodeIntelligence, capture facts, risks and assumptions, and amend the shortlist via check_in only when scope genuinely requires it."
                 ]),
             new StageDefinition(
                 "plan",

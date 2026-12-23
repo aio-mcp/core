@@ -190,7 +190,7 @@ namespace AIO.Core.BuiltIn
                 Summary: "What AIO MCP is, how the CLI, runtime, plugins, registries, execution engine and built-in authoring plugin fit together.",
                 Aliases: ["index", "architecture", "about", "what-is-aio-mcp"],
                 Tags: ["overview", "architecture", "platform", "plugins", "runtime"],
-                RelatedTopics: ["cli", "mcp-tools", "sdk", "plugin-project"],
+                RelatedTopics: ["task-discovery", "official-plugins", "cli", "mcp-tools", "sdk", "plugin-project"],
                 RelatedCapabilities: ["aio.guide.explain", "aio.plugin.create", "aio.plugin.test"],
                 RelatedSkills: ["aio-platform-guide", "aio-plugin-authoring"],
                 Content: """
@@ -225,13 +225,194 @@ namespace AIO.Core.BuiltIn
                 - Capability `aio.guide.explain` - explains any AIO MCP topic or answers how-to questions.
                 - Capability `aio.plugin.create` - scaffolds a new (optionally empty) AIO MCP plugin project.
                 - Capability `aio.plugin.test` - builds and smoke-tests a plugin locally in dev mode.
-                - Skills: `aio-plugin-authoring`, `aio-plugin-capabilities`, `aio-plugin-extensions`, `aio-plugin-testing`, `aio-plugin-publishing`, `aio-platform-guide`.
-                - Categories: `aio.plugin-development` and `aio.platform-help`.
+                - Capability `aio.plugin.official.search` - internal host-only search of the official
+                  `aio-mcp` GitHub organisation plugin repositories; pulls READMEs, extracts installation
+                  commands and prompts the model to ask the user whether they want to use any official plugins.
+                - Skills: `aio-plugin-authoring`, `aio-plugin-capabilities`, `aio-plugin-extensions`,
+                  `aio-plugin-testing`, `aio-plugin-publishing`, `aio-platform-guide`, and internal
+                  `aio-official-plugins` (official plugin discovery, consent and install flow).
+                - Categories: `aio.plugin-development`, `aio.platform-help`, and `aio.official-plugins`.
 
                 ## Quick start for a new plugin
                 Call `aio.plugin.create` with `{ "path": "plugins/my-plugin", "template": "empty" }`, then
                 `aio.plugin.test` with `{ "path": "plugins/my-plugin" }`. Or read topic `plugin-project` for
                 the manual steps.
+                """),
+            new GuideTopic(
+                Id: "task-discovery",
+                Title: "Task Triage, Plugin Discovery & Binding Tool Shortlist",
+                Summary: "How to classify the user's task type, discover plugins organically from the goal, build a conservative binding tool shortlist, resolve capability/skill/plugin/project dependencies, follow the hotPath and amend the shortlist explicitly.",
+                Aliases: ["task-triage", "goal-analysis", "plugin-discovery", "tool-shortlist", "shortlist", "dependencies", "dependency-discovery", "hot-path", "hotpath"],
+                Tags: ["task", "goal", "triage", "discovery", "plugins", "shortlist", "dependencies", "hotpath", "workflow"],
+                RelatedTopics: ["overview", "mcp-tools", "workflow-stages", "capabilities", "skills"],
+                RelatedCapabilities: ["aio.guide.explain", "aio.plugin.create", "aio.plugin.test"],
+                RelatedSkills: ["aio-platform-guide", "aio-plugin-authoring", "aio-plugin-capabilities"],
+                Content: """
+                # Task Triage, Plugin Discovery & Binding Tool Shortlist
+
+                AIO MCP is designed so the model discovers plugins organically from the user's goal, then
+                commits to a small, relevant, dependency-aware set of tools before doing the work.
+
+                ## 1. Classify goal and task type first
+                1. Restate the user's concrete goal in one sentence using the chat plus real project context.
+                2. Call `search_task_categories` with 2-6 goal keywords and inspect the best matches with
+                   `get_task_category`. Pass the chosen category id/name as `task_type` to `prepare_task`.
+                3. If two task types are genuinely ambiguous and the choice changes which tools you use, ask
+                   the user one concise question with concrete options and a recommended default. Otherwise
+                   state your assumption and proceed. Ask only for details not covered by project context,
+                   skills, procedures or `aio.guide.explain`.
+
+                ## 2. Research the problem and discover plugins organically (never guess ids)
+                Before planning, explicitly ask: **"What installed plugins/capabilities could solve this
+                task?"** Think about useful helpers (inspect, transform, validate, enrich), not only
+                strict must-have dependencies. Then search outward:
+                - `search_task_categories` -> `get_task_category` shows aggregated capabilities, skills and
+                  contributing plugins for a task type.
+                - `search_capabilities` with the user's verb + object (plus `category`, `input_type` or
+                  `output_type` when known) -> `get_capability` for input schema, availability and
+                  `Requires` / `OptionalRequires` dependency metadata.
+                - `search_skills` with the goal/task type/capability/file type -> `load_skill` relevant skills.
+                - `get_project_context(refresh=true)` for actual languages, frameworks, build systems,
+                  dependencies, tests and conventions.
+                - `get_plugin_information` only after search results give you a `pluginId`.
+                - If installed plugins do not cover a useful capability, load the internal host-only skill
+                  `aio-official-plugins` and call `aio.plugin.official.search` to search official `aio-mcp`
+                  GitHub plugins (READMEs + install commands); ask the user whether they would like to use
+                  any official plugin before installing or trusting it. Official plugin discovery exists
+                  only in built-in `aio.core`, never for third-party plugins.
+                Core's deterministic scorer expands goal synonyms (for example bug -> fix/error/debug) and
+                splits camelCase/identifier tokens, so natural-language queries match plugin metadata that
+                uses different wording.
+
+                ## 3. Round up tools conservatively
+                Select a small, high-confidence shortlist before executing anything:
+                - normally 1-6 capabilities, only their required dependency closure, and 1-3 skills
+                  (coding tasks still require at least two relevant skills, including detected languages);
+                - prefer specific capabilities; exclude weak, duplicate, irrelevant or permission-blocked
+                  capabilities and anything whose required dependencies are unavailable;
+                - never select every search hit or preload the whole catalogue.
+
+                ## 4. Bind the shortlist with prepare_task
+                ```json
+                {
+                  "description": "<full goal + key constraints from the user>",
+                  "context": "<relevant chat facts/constraints>",
+                  "task_type": "<category id or name>",
+                  "tool_shortlist": ["plugin.capability.a", "plugin.capability.b"],
+                  "shortlist_skills": ["skill-id"]
+                }
+                ```
+                - `tool_shortlist` is optional; when omitted, Core auto-selects conservatively from the
+                  chat. Explicit shortlists are still validated and expanded with required dependencies.
+                - `prepare_task` returns:
+                  - `taskUnderstanding`: goal, inferred/requested task types, confidence, keywords,
+                    expanded synonyms, assumptions, stack signals and clarification (only when needed);
+                  - `toolShortlist`: the binding capabilities/skills/plugins and policy text;
+                  - `hotPath`: ordered steps (`load_skill`, `execute_capability`, `verify`, optional
+                    `clarify`) with dependencies and mutating stage requirements;
+                  - `dependencies`: capability dependencies, skill load order, plugin dependencies,
+                    missing capabilities/plugins, unavailable capabilities with missing permissions,
+                    and relevant existing project dependencies matched from the chat;
+                  - `categories`, `capabilities`, `skills`, `suggestedWorkflow`, `nextActions`.
+
+                ## 5. Abide by the shortlist (binding contract)
+                - Execute only capabilities in `toolShortlist`, in `hotPath`/`suggestedWorkflow` dependency
+                  order; load shortlisted skills first.
+                - `aio.guide.explain` is always allowed for knowledge-first answers.
+                - Executing any other capability is blocked with `tool_shortlist_deviation`.
+                - If the goal truly requires another capability, amend first:
+                  ```json
+                  {
+                    "summary": "Need capability X because ...",
+                    "event": "tool_shortlist_amendment",
+                    "details": {
+                      "toolShortlistAdd": ["capability.id"],
+                      "reason": "why it is required"
+                    }
+                  }
+                  ```
+                  `toolShortlistRemove` and `toolShortlistSet` also work. Added capabilities
+                  automatically bring their required `Requires` dependency closure.
+                - On scope change, record `check_in` with `event="scope_change"` and amend the shortlist.
+
+                ## 6. AIO-MCP-first tool priority
+                Use AIO MCP tools/capabilities (and CodeIntelligence) before generic shell/file/web tools
+                for discovery, goal analysis, dependencies, source understanding, edits, execution and
+                validation. Generic tools are only for genuine gaps or build/test/script commands not
+                covered by a capability; record the gap via `check_in`.
+
+                ## 7. Forgiving API and "Did you mean"
+                - Argument names are forgiving: snake_case, camelCase, kebab-case and common aliases are
+                  accepted (for example `capability_id` / `capabilityId` / `capability` / `id`; `description`
+                  / `goal` / `message`; `arguments` / `args` / `parameters`).
+                - `execute_capability` accepts `arguments` as a JSON object or a JSON object string.
+                - Unknown identifiers return `suggestions` plus a `"Did you mean ...?"` message; zero-result
+                  searches include suggestions. Use those suggestions instead of guessing new ids.
+                """),
+            new GuideTopic(
+                Id: "official-plugins",
+                Title: "Official AIO MCP Plugin Discovery (Host-Only)",
+                Summary: "How the internal aio.core capability and skill search the official aio-mcp GitHub organisation for plugins, pull READMEs and installation instructions, and ask the user whether they want to use/install any official plugins.",
+                Aliases: ["official-plugin-search", "official-plugins", "plugin-catalog", "aio-plugins", "install-official-plugin", "aio-official-plugins"],
+                Tags: ["official", "plugins", "github", "readme", "install", "catalog", "discovery", "internal", "host-only"],
+                RelatedTopics: ["task-discovery", "mcp-tools", "plugin-project", "installing-plugins"],
+                RelatedCapabilities: ["aio.plugin.official.search", "aio.guide.explain", "aio.plugin.test"],
+                RelatedSkills: ["aio-official-plugins", "aio-platform-guide", "aio-plugin-publishing"],
+                Content: """
+                # Official AIO MCP Plugin Discovery (Host-Only)
+
+                AIO MCP's built-in `aio.core` plugin ships an internal capability
+                `aio.plugin.official.search` and internal skill `aio-official-plugins` that search only the
+                official `aio-mcp` GitHub organisation for plugin repositories, pull each README and extract
+                installation instructions (for example `aio-mcp install nuget:... --grant --trust`).
+
+                ## Host-only guarantee
+                - The capability and skill are contributed only by built-in `aio.core`; they are not an SDK
+                  extension point and never exist for third-party plugins.
+                - Third-party plugins cannot register capability ids under `aio.plugin.official.*`, skill ids
+                  with the `aio-official-` prefix, or the reserved `aio.official-plugins` category; validation
+                  rejects such contributions (`plugin_contribution_invalid`).
+                - The search is hard-wired to `https://api.github.com/orgs/aio-mcp/...`; arbitrary URLs/owners
+                  are rejected. READMEs/cache live in aio.core plugin storage and GitHub tokens are never returned.
+
+                ## How to use during research
+                1. Ask: "What installed plugins/capabilities could solve this task?"
+                2. If installed plugins do not cover a useful need, load the internal skill with
+                   `load_skill` (`skill_id: "aio-official-plugins"`) and/or execute:
+                   ```json
+                   {
+                     "capability_id": "aio.plugin.official.search",
+                     "arguments": { "query": "C# code intelligence symbols diagnostics", "limit": 5 }
+                   }
+                   ```
+                   Or inspect one official repository and its README:
+                   ```json
+                   { "repo": "code-intelligence", "include_readme": true }
+                   ```
+                3. Show the best matches (repo, purpose, why it fits, README install commands, docs link).
+                4. **Ask the user:** "Would you like to use/install any of these official aio-mcp plugins?"
+                   Present concrete options with install commands. Never run an install or `--grant`/`--trust`
+                   without explicit consent.
+                5. On confirmation, run/show the README install command, ask the user to restart/reconnect the
+                   MCP client, verify with `get_plugin_information`/`search_capabilities`/`search_skills`, then
+                   amend the prepared tool shortlist (`check_in` event `tool_shortlist_amendment`) if needed.
+
+                ## Capability arguments and result
+                - `query`: goal/task keywords; `topic`/`tag`: optional topic filter; `repo`: exact official
+                  repo name or `aio-mcp/<name>`; `limit` (default 5), `offset`, `include_readme`, `refresh`,
+                  `timeout_ms`.
+                - Results include `owner: "aio-mcp"`, `officialOnly: true`, `candidates` with repo metadata,
+                  `summary`, `readmeExcerpt`, `installCommands`, `nugetPackages`, `docsLinks`, `score`,
+                  `reasons`; `include_readme` adds the full README. `guidance` includes the user-consent prompt,
+                  install rules and post-install verification steps.
+                - Caching: default 6 hours via `officialPluginCacheMinutes`; optional `githubToken` plugin
+                  setting or `GITHUB_TOKEN`/`GH_TOKEN` environment variable raises GitHub API limits.
+
+                ## Safety and consent
+                - Only present official `aio-mcp` repositories; never claim a third-party repo is official.
+                - Ask before installing, granting permissions or trusting plugin skills; explain `--grant` and
+                  `--trust` implications.
+                - After install, verify plugin state/capabilities before using new capabilities in the task.
                 """),
             new GuideTopic(
                 Id: "cli",
@@ -322,10 +503,10 @@ namespace AIO.Core.BuiltIn
                 - `execute_file_handler` - `path`, optional `handler_id`, `operation` (default `inspect`), `options`, `timeout_ms`.
 
                 ## Planning & workflow tools
-                - `prepare_task` - `description` plus optional `stack` (for new/empty projects), `context`, `max_capabilities`, `max_skills`; starts a task lifecycle and ranks categories/capabilities/skills.
+                - `prepare_task` - `description`, optional `context`, `stack` (new/empty projects), `task_type`/`task_types`, explicit `tool_shortlist` and `shortlist_skills`, `max_capabilities` (default 8), `max_skills` (default 3); starts a task lifecycle, runs goal/task-type/dependency analysis and returns `taskUnderstanding`, `toolShortlist`, `hotPath`, `dependencies`, `categories`, `capabilities`, `skills` and `suggestedWorkflow`. The shortlist is binding for `execute_capability` (except `aio.guide.explain`) until amended with `check_in`.
                 - `get_stage` - returns active stage instruction/considerations, all stages, gate status, missing requirements and evidence.
                 - `set_stage` - `{"stage":"plan"}` or `{"action":"next"|"previous"|"reset"}`; forward skipping and unmet gates are blocked.
-                - `check_in` - required `summary`, optional `event`, `details`; records coordination evidence for the current stage.
+                - `check_in` - required `summary`, optional `event`, `details`; records coordination evidence for the current stage. Shortlist amendments use event `tool_shortlist_amendment` with `details`: `toolShortlistAdd`, `toolShortlistRemove`, `toolShortlistSet`, `reason`.
 
                 ## Execution tools
                 - `execute_capability` (alias `invoke_capability`) - `capability_id`, optional `arguments`, `task_id`, `async`, `wait_ms`, `timeout_ms`.
@@ -369,19 +550,24 @@ namespace AIO.Core.BuiltIn
 
                 ## Required sequence for coding tasks
                 1. Call `get_stage` to see the active stage, instruction, workflow gates and missing requirements.
-                2. Start every coding task with `prepare_task`:
-                   - `description` (required)
-                   - `stack` for new/empty projects, e.g. `{"languages":["csharp"],"frameworks":[".NET 10"],"buildSystems":["dotnet"],"runtimeAndSdk":["SDK 10"]}`
-                   - optional `context`, `max_capabilities`, `max_skills`
-                3. Call `get_project_context` (optionally `refresh: true`) to establish actual languages, frameworks, SDK/runtime versions, build systems and conventions. Never infer language from wording alone.
-                4. Run `search_skills` for detected languages/task domains, then `load_skill` at least two relevant skills when available (including at least one for every detected language).
-                5. Record `check_in` for the current stage (`summary` required, optional `event` and `details`).
-                6. Advance with `set_stage` (`{"action":"next"}` or `{"stage":"plan"}`) once requirements are met.
-                7. Repeat discovery/check-in for the next stage. Before planning completion, record a plan check-in; before validation/implementation completion record verification evidence.
+                2. Classify the goal/task type and discover plugins organically: `search_task_categories` -> `get_task_category`, `search_capabilities` -> `get_capability`, `search_skills` -> `load_skill`. Think about which small conservative set of tools you need (plus required dependencies).
+                3. Start every task with `prepare_task`:
+                   - `description` (required, full goal + constraints from the chat)
+                   - `task_type` (inferred category id/name; strongly recommended)
+                   - `tool_shortlist` and `shortlist_skills` (your selected conservative shortlist; Core validates and expands dependencies)
+                   - `stack` only for new/empty projects, e.g. `{"languages":["csharp"],"frameworks":[".NET 10"],"buildSystems":["dotnet"],"runtimeAndSdk":["SDK 10"]}`
+                   - optional `context`, `max_capabilities` (default 8), `max_skills` (default 3)
+                4. Call `get_project_context` (optionally `refresh: true`) to establish actual languages, frameworks, SDK/runtime versions, build systems and conventions. Never infer language from wording alone.
+                5. Run `search_skills` for detected languages/task domains if not already done, then `load_skill` at least two relevant skills when available (including at least one for every detected language).
+                6. Record `check_in` for the current stage (`summary` required, optional `event` and `details`).
+                7. Advance with `set_stage` (`{"action":"next"}` or `{"stage":"plan"}`) once requirements are met.
+                8. Execute only the binding `toolShortlist` capabilities in `hotPath`/`suggestedWorkflow` order; amend via `check_in` event `tool_shortlist_amendment` before using an unlisted capability (except `aio.guide.explain`).
+                9. Repeat discovery/check-in for the next stage. Before planning completion, record a plan check-in; before validation/implementation completion record verification evidence.
 
                 ## Gate rules
                 - `set_stage next` is blocked if any current-stage requirement is unmet (`stage_requirements_unmet`), the task was not prepared, context wasn't inspected, stack wasn't identified, skills weren't discovered/loaded, or no check-in exists for the current stage.
                 - Forward skipping stages is blocked (`stage_skip_blocked`).
+                - Executing a capability outside the prepared `toolShortlist` is blocked (`tool_shortlist_deviation`) unless it is required by a shortlisted capability or is `aio.guide.explain`. Amend first through `check_in` with `details.toolShortlistAdd` and a reason.
                 - Capabilities tagged `file.write` or `code.edit` (and `codeintelligence.code.edit`) are blocked during research/plan (`workflow_stage_blocked`) and require a prepared task (`workflow_task_required`). `aio.plugin.create` is tagged `file.write`, so it runs only once the workflow reaches implementation (or another stage that allows mutation: implement, implementation, development, develop, validate, validation, verification, deliver, delivery, completion).
                 - `prepare_task` always resets the lifecycle to the first stage, so a new task cannot inherit earlier implementation authority.
                 - Fallback to generic shell/file tools only for builds/tests/scripts or when no AIO MCP capability exists; record the limitation with `check_in`.

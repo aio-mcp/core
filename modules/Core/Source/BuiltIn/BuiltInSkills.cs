@@ -649,6 +649,45 @@ namespace AIO.Core.BuiltIn
                     4. If information or a decision is truly missing after checking knowledge and project
                        context, ask the user - and present concrete options (with trade-offs and a
                        recommended default) rather than an open-ended blank question.
+                    5. AIO-MCP-first tool priority: use AIO MCP tools/capabilities (and CodeIntelligence)
+                       for discovery, goal analysis, dependencies, source understanding, edits, execution
+                       and validation before any generic shell/file/web tool. Generic tools are only a
+                       documented last-resort fallback for genuine gaps or build/test/script commands.
+
+                    ## Task triage, organic plugin discovery and binding tool shortlist
+                    1. Classify the task type from the chat + real project context: call
+                       `search_task_categories` -> `get_task_category` and pass the inferred category
+                       id/name as `task_type` to `prepare_task`. If two task types are genuinely
+                       ambiguous and change which tools you use, ask one concise question with options
+                       and a recommended default; otherwise state assumptions and proceed.
+                    2. Research the problem: explicitly ask "what installed plugins/capabilities could
+                       solve this task?" (useful helpers, not only strict dependencies) and discover
+                       plugins organically (never guess ids): `search_task_categories` ->
+                       `search_capabilities` using the user's verb + object (plus
+                       category/input_type/output_type) -> `get_capability` for inputSchema and
+                       Requires/OptionalRequires -> `search_skills` -> `load_skill`.
+                       Core expands goal synonyms and splits identifier/camelCase tokens automatically.
+                       When an identifier is unknown, use the returned `suggestions` / "Did you mean"
+                       guidance and forgiving argument aliases to recover without restarting.
+                       If installed plugins do not cover a useful need, load the internal
+                       `aio-official-plugins` skill and call `aio.plugin.official.search` to find
+                       official aio-mcp plugins; then ask the user whether they would like to use any
+                       official plugins (never install or trust without explicit consent).
+                    3. Round up tools conservatively before work: normally 1-6 high-confidence capabilities
+                       + required dependency closure + 1-3 skills (mandatory two for coding). Exclude weak,
+                       duplicate, permission-blocked or unavailable-dependency candidates.
+                    4. Call `prepare_task` with `description`, `context`, `task_type`, `tool_shortlist`
+                       and `shortlist_skills` (plus `stack` only for new/empty projects). Review
+                       `taskUnderstanding`, `toolShortlist`, `hotPath` and `dependencies` (capability,
+                       skill, plugin and matched project dependencies). Clarifying questions appear only
+                       when genuinely needed.
+                    5. The shortlist is BINDING: execute only shortlisted capabilities in hotPath order;
+                       `aio.guide.explain` is always allowed. Any other capability is blocked with
+                       `tool_shortlist_deviation`. Amend first with
+                       `check_in(event="tool_shortlist_amendment", details={"toolShortlistAdd":["id"],"reason":"..."})`.
+                    6. Resolve everything from knowledge, skills, project context and dependency analysis
+                       before asking the user; ask only for what those cannot provide, with options and
+                       a recommended default.
 
                     ## CLI
                     ```bash
@@ -682,12 +721,18 @@ namespace AIO.Core.BuiltIn
                     Default stages: research -> plan -> implement -> validate -> deliver, configured in
                     `~/.aio-mcp/stages.json` and overridden by project `.aio-mcp.json`.
                     For coding tasks:
-                    1. `get_stage`, then `prepare_task` (pass explicit `stack` for new/empty projects).
-                    2. `get_project_context(refresh=true)` to identify actual languages/frameworks/SDKs.
-                    3. `search_skills` and `load_skill` at least two relevant skills when available,
-                       including coverage for every detected language.
-                    4. `check_in` for current stage (non-empty summary; optional event/details).
-                    5. `set_stage` next once gates are met; cannot skip forward.
+                    1. `get_stage`, classify task type with `search_task_categories` and discover plugins
+                       (`search_capabilities`/`get_capability`, `search_skills`/`load_skill`).
+                    2. `prepare_task` with `description`, `task_type`, conservative `tool_shortlist` and
+                       `shortlist_skills` (pass explicit `stack` only for new/empty projects).
+                    3. `get_project_context(refresh=true)` to identify actual languages/frameworks/SDKs.
+                    4. `load_skill` at least two relevant skills when available, including coverage for
+                       every detected language.
+                    5. `check_in` for current stage (non-empty summary; optional event/details).
+                    6. `set_stage` next once gates are met; cannot skip forward.
+                    7. Execute only the binding `toolShortlist` in `hotPath` order; amend via `check_in`
+                       event `tool_shortlist_amendment` before using an unlisted capability (except
+                       `aio.guide.explain`).
                     Mutating capabilities (tags `file.write`/`code.edit`) are blocked in research/plan and
                     require a prepared task; `prepare_task` resets lifecycle to the first stage.
 
@@ -704,7 +749,15 @@ namespace AIO.Core.BuiltIn
                       - `aio.plugin.create` - scaffold an empty/sample plugin project under project root
                         (tags include `file.write`).
                       - `aio.plugin.test` - build and smoke-test a local plugin through dev CLI commands.
-                    - Categories: `aio.plugin-development`, `aio.platform-help`.
+                      - `aio.plugin.official.search` - internal aio.core capability that searches the
+                        official aio-mcp GitHub organisation for plugin repositories, pulls READMEs and
+                        extracts install commands/NuGet packages. Host-only; never available to third-party
+                        plugins. Results include a prompt to ask the user whether they want to use any
+                        official plugins before installing.
+                    - Skills include `aio-official-plugins` (internal official plugin discovery; load it and
+                      use `aio.plugin.official.search` when installed plugins do not cover a need, then ask
+                      the user if they'd like to use any official plugin before installing).
+                    - Categories: `aio.plugin-development`, `aio.platform-help`, `aio.official-plugins`.
                     - Always trusted and granted its declared core permissions.
 
                     ## Permissions, config and storage
@@ -728,7 +781,85 @@ namespace AIO.Core.BuiltIn
                     `stage_skip_blocked`, `capability_not_found`, `file_not_found`, `path_outside_project`,
                     `no_file_handler`, `handler_timeout`, `execution_not_found`.
                     Use `aio.guide.explain` with `troubleshooting` for fixes and `aio-plugin-testing` skill.
-                    """            }
+                    """            },
+            new SkillDescriptor
+            {
+                Id = BuiltInPlugin.OfficialPluginsSkillId,
+                Name = "Official AIO MCP Plugin Discovery (Internal)",
+                Description = "Internal aio.core skill: search the official aio-mcp GitHub organisation for plugin repositories, pull READMEs and installation instructions, and ask the user whether they want to use any official plugins. Host-only; never third-party.",
+                Version = "1.0.0",
+                Trusted = true,
+                Categories = ["aio.official-plugins", "aio-mcp", "plugins", "github", "discovery", "csharp", "dotnet"],
+                FileTypes = [".json", ".md"],
+                Prerequisites = ["Built-in aio.core plugin active (always available)"],
+                RequiredCapabilities = [BuiltInPlugin.OfficialPluginSearchCapabilityId],
+                RecommendedCapabilities = ["aio.guide.explain", "aio.plugin.test"],
+                Examples =
+                [
+                    "What official aio-mcp plugins could help with C# code intelligence?",
+                    "Search official aio-mcp plugins for git/GitHub review tooling",
+                    "Show the README and install instructions for an official aio-mcp plugin",
+                    "Would any official plugin help this task? Ask the user if they want to use it"
+                ],
+                WorkflowGuidance =
+                [
+                    "This is an internal aio.core skill. It never exists for third-party plugins and never searches non-official organisations or repositories.",
+                    "Use during research when installed plugins do not cover a need, or when the user asks what official plugins exist. Ask the user before installing or trusting anything.",
+                    "After the user chooses a plugin, follow the README installation command, restart/reconnect the client, verify with get_plugin_information/search_capabilities/search_skills, then amend the prepared tool shortlist if needed."
+                ],
+                Instructions = """
+                    # Official AIO MCP Plugin Discovery (Internal aio.core Skill)
+
+                    This skill is host-internal to the built-in `aio.core` plugin. It searches only the
+                    official `aio-mcp` GitHub organisation (https://github.com/aio-mcp) for plugin
+                    repositories and pulls their READMEs to extract installation instructions.
+                    Third-party plugins cannot contribute this skill or its capability, and this skill must
+                    never be used to search arbitrary third-party organisations or repositories.
+
+                    ## When to use
+                    - During research, ask: "What installed plugins/capabilities could solve this task?"
+                    - If installed plugins do not clearly cover a useful capability, ask: "What official
+                      aio-mcp plugins could help solve this task?" and search the official catalogue.
+                    - Also use when the user asks what official plugins exist, how to install one, or wants
+                      an official plugin for a domain (for example C# code intelligence, TypeScript/Rust/Python
+                      modules, or Git/GitHub/GitLab VCS intelligence).
+
+                    ## Search the official catalogue
+                    Call the built-in capability `aio.plugin.official.search` (host-only, aio.core):
+                    ```json
+                    { "query": "C# code intelligence symbols diagnostics", "limit": 5 }
+                    ```
+                    Or inspect a specific official repository and its README:
+                    ```json
+                    { "repo": "code-intelligence", "include_readme": true }
+                    ```
+                    The capability returns official repo metadata, README excerpt/full text, extracted
+                    `installCommands`, `nugetPackages` and `docsLinks`. It caches results under the aio.core
+                    plugin storage; pass `"refresh": true` to refetch from GitHub. It only queries
+                    `https://api.github.com/orgs/aio-mcp/...`; arbitrary URLs/owners are rejected.
+
+                    ## Ask the user before using or installing
+                    1. Summarise the 1-3 best official matches: repo/title, what it does, why it fits this
+                       task, the README install command(s) and docs link.
+                    2. Ask the user: **"Would you like to use/install any of these official aio-mcp plugins?"**
+                       Present concrete options (plugin names + purpose + install command). Never install,
+                       grant permissions or trust a plugin without explicit user confirmation.
+                    3. If the user picks one, follow the README installation instructions exactly (for example
+                       `aio-mcp install nuget:<Package>@<version> --grant --trust`). Explain `--grant` and
+                       `--trust` implications; only include them if the user agrees.
+                    4. After installation, ask the user to restart/reconnect the MCP client. Then verify with
+                       `get_plugin_information`, `search_capabilities` and `search_skills`; if the new plugin
+                       adds needed capabilities, amend the prepared tool shortlist via `check_in`
+                       (`event="tool_shortlist_amendment"`, `details.toolShortlistAdd` + reason) and use them.
+
+                    ## Rules
+                    - Only `aio.plugin.official.search` may search official aio-mcp plugins; do not invent
+                      plugin IDs or claim unverified repositories are official.
+                    - Do not expose cache files, tokens or internal storage paths.
+                    - If search fails (network/rate limit), explain the failure and suggest configuring
+                      `githubToken`/`GITHUB_TOKEN` or retrying later; do not fabricate plugins.
+                    """
+            }
         ];
     }
 }

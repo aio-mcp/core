@@ -248,12 +248,25 @@ namespace AIO.Core.Mcp
             }
             catch (AioToolException ex)
             {
-                // Expected, domain-specific tool failures are converted to their declared code.
-                return ToolCallOutcome.Error(new JsonObject
+                // Expected, domain-specific tool failures are converted to their declared code,
+                // including optional "did you mean" suggestions for unknown identifiers.
+                var payload = new JsonObject
                 {
                     ["error"] = ex.ErrorCode,
                     ["message"] = ex.Message
-                });
+                };
+                if (ex.Suggestions.Count > 0)
+                {
+                    var suggestions = new JsonArray();
+                    foreach (var suggestion in ex.Suggestions)
+                    {
+                        suggestions.Add(suggestion);
+                    }
+
+                    payload["suggestions"] = suggestions;
+                }
+
+                return ToolCallOutcome.Error(payload);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -373,7 +386,7 @@ namespace AIO.Core.Mcp
             {
                 ["search_task_categories"] = new(
                     "Search Task Categories",
-                    "Find task categories by narrowing with query or tags. At least one filter is required; unfiltered listing is rejected.",
+                    "Search task categories by natural-language goal or task type and tags. At least one filter is required; unfiltered listing is rejected. Use first to classify what type of task the user is asking for; category ids/names can be passed as task_type to prepare_task and category to search_capabilities.",
                     Schema(
                         ("query", "string", "Natural-language description or keywords.", false),
                         ("tags", "array", "Filter to categories containing all supplied tags.", false),
@@ -385,7 +398,7 @@ namespace AIO.Core.Mcp
                     Schema(("category_id", "string", "Task category identifier.", true))),
                 ["search_capabilities"] = new(
                     "Search Capabilities",
-                    "Search executable capabilities by query, tags, category, input/output types or plugin. At least one narrowing filter is required; unfiltered listing is rejected. Returns compact summaries; use get_capability for full metadata and input schema.",
+                    "Search executable capabilities by query, tags, category, input/output types or plugin. At least one narrowing filter is required; unfiltered listing is rejected. Query with the user's verb + object and task synonyms; results show pluginId and availability. Returns compact summaries; use get_capability for full metadata, input schema and Requires/OptionalRequires dependency details. Prefer AIO-MCP capabilities over generic tools.",
                     Schema(
                         ("query", "string", "Keywords or description of the desired outcome.", false),
                         ("tags", "array", "Require all supplied tags.", false),
@@ -402,7 +415,7 @@ namespace AIO.Core.Mcp
                     Schema(("capability_id", "string", "Capability identifier.", true))),
                 ["search_skills"] = new(
                     "Search Skills",
-                    "MANDATORY during coding research: discover relevant specialist skills by query, category, capability, file type or tag. At least one narrowing filter is required; unfiltered listing is rejected. Load the appropriate skills with load_skill and follow their instructions throughout the task.",
+                    "MANDATORY during coding research: discover relevant specialist skills by query (user goal/task type), category, capability, file type or tag. At least one narrowing filter is required; unfiltered listing is rejected. Load the appropriate skills with load_skill and follow their instructions throughout the task; skill RequiredCapabilities/RecommendedCapabilities also reveal plugin capability dependencies.",
                     Schema(
                         ("query", "string", "Keywords describing the task.", false),
                         ("category", "string", "Filter by task category identifier.", false),
@@ -459,16 +472,20 @@ namespace AIO.Core.Mcp
                         ("timeout_ms", "integer", "Handler timeout in milliseconds.", false))),
                 ["prepare_task"] = new(
                     "Prepare Task",
-                    "MANDATORY start of every coding task: establish the technology stack and create a traceable task plan with ranked CodeIntelligence capabilities, skill discovery recommendations and workflow requirements. For new/empty projects pass an explicit stack. Calls return workflow gate status and must be followed by skill discovery/loading and check_in.",
+                    "MANDATORY start of every coding task: infer the goal and task type from the chat, rank CodeIntelligence capabilities/skills, resolve transitive capability/skill/plugin dependencies and produce a conservative BINDING tool shortlist with a dependency-ordered hotPath. Pass task_type and an explicit tool_shortlist when you have triaged the task (recommended) or let AIO.Core auto-select it; execute only shortlisted capabilities unless amended via check_in. Returns workflow gates, taskUnderstanding, dependencies, matched project dependencies, hotPath and nextActions.",
                     Schema(
-                        ("description", "string", "Natural-language description of what the user wants to accomplish.", true),
-                        ("context", "object", "Optional additional task context.", false),
+                        ("description", "string", "Natural-language description of the user's goal and constraints.", true),
+                        ("context", "object", "Optional additional task context, chat facts or constraints.", false),
                         ("stack", "object", "Optional explicit technology stack for a new/empty project, for example {\"languages\":[\"python\"],\"frameworks\":[],\"buildSystems\":[]}.", false),
-                        ("max_capabilities", "integer", "Maximum capabilities to recommend (default 12).", false),
-                        ("max_skills", "integer", "Maximum skills to recommend (default 5).", false))),
+                        ("task_type", "string", "Optional inferred task type/category id (for example aio.plugin-development, documents.pdf, software.bug-fix). Strongly recommended after search_task_categories triage.", false),
+                        ("task_types", "array", "Optional list of task type/category hints.", false),
+                        ("tool_shortlist", "array", "Optional conservative capability-id shortlist chosen from discovery. Validated, dependency-expanded and bound to the task; use get_capability first for schemas.", false),
+                        ("shortlist_skills", "array", "Optional skill ids to load for the task; validated and recorded in the plan.", false),
+                        ("max_capabilities", "integer", "Maximum auto-selected capabilities before required dependencies (default 8, max 30).", false),
+                        ("max_skills", "integer", "Maximum auto-selected skills to recommend (default 3, max 20).", false))),
                 ["execute_capability"] = new(
                     "Execute Capability",
-                    "Execute a capability by identifier, including authoritative CodeIntelligence capabilities for source understanding, diagnostics and targeted edits. AIO-MCP blocks mutating capabilities until the workflow reaches implementation. Prefer CodeIntelligence capabilities over generic grep/sed/read shell tools whenever they exist. Runs synchronously up to wait_ms, or returns an execution id immediately when async=true.",
+                    "Execute a capability by identifier, including authoritative CodeIntelligence capabilities for source understanding, diagnostics and targeted edits. AIO-MCP blocks mutating capabilities until the workflow reaches implementation and enforces the prepared task's binding tool shortlist (aio.guide.explain is always allowed; amend via check_in first if a new capability is genuinely needed). Prefer AIO-MCP capabilities and CodeIntelligence over generic grep/sed/read shell tools whenever they exist. Runs synchronously up to wait_ms, or returns an execution id immediately when async=true.",
                     Schema(executionProperties)),
                 ["invoke_capability"] = new(
                     "Invoke Capability",
@@ -508,11 +525,11 @@ namespace AIO.Core.Mcp
                         ("action", "string", "Navigation action: next, previous or reset.", false))),
                 ["check_in"] = new(
                     "Check In",
-                    "MANDATORY workflow coordination: record a check-in summary with AIO-MCP for the current stage. Call at coding-task start, research completion, skill discovery/loading, planning completion, implementation start, unexpected dependency/scope/error events, verification, stage completion and task completion. Stage advancement requires a check-in for the current stage.",
+                    "MANDATORY workflow coordination: record a check-in summary with AIO-MCP for the current stage. Call at coding-task start, research completion, skill discovery/loading, planning completion, implementation start, unexpected dependency/scope/error events, verification, stage completion and task completion. To amend the binding tool shortlist, pass details: {\"toolShortlistAdd\":[\"capability.id\"],\"reason\":\"...\"} (also toolShortlistRemove/toolShortlistSet/toolShortlistReason) or event=\"tool_shortlist_amendment\". Stage advancement requires a check-in for the current stage.",
                     Schema(
                         ("summary", "string", "Non-empty summary of current progress, evidence, decisions, blockers or findings.", true),
-                        ("event", "string", "Optional event label such as research, plan, dependency_discovered, scope_change, verification or task_complete. Defaults to the current stage name.", false),
-                        ("details", "object", "Optional structured check-in details.", false)))
+                        ("event", "string", "Optional event label such as research, plan, dependency_discovered, scope_change, tool_shortlist_amendment, verification or task_complete. Defaults to the current stage name.", false),
+                        ("details", "object", "Optional structured check-in details. Shortlist amendment keys: toolShortlistAdd, toolShortlistRemove, toolShortlistSet (arrays of capability ids) and reason.", false)))
             };
         }
     }

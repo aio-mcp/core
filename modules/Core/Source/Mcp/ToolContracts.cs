@@ -107,9 +107,22 @@ namespace AIO.Core.Mcp
         /// </code>
         /// </example>
         public AioToolException(string errorCode, string message)
+            : this(errorCode, message, null)
+        {
+        }
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="AioToolException"/> class with optional
+        /// "did you mean" suggestions for unknown identifiers.
+        /// </summary>
+        /// <param name="errorCode">A stable machine-readable code identifying the failure category.</param>
+        /// <param name="message">A human-readable description of the failure.</param>
+        /// <param name="suggestions">Optional closest valid identifiers to surface to the caller.</param>
+        public AioToolException(string errorCode, string message, IReadOnlyList<string>? suggestions)
             : base(message)
         {
             ErrorCode = errorCode;
+            Suggestions = suggestions ?? [];
         }
 
         /// <summary>
@@ -123,5 +136,11 @@ namespace AIO.Core.Mcp
         /// can reliably distinguish expected failure modes.
         /// </remarks>
         public string ErrorCode { get; }
+
+        /// <summary>
+        /// Gets optional closest valid identifiers for a misspelled or unknown identifier argument.
+        /// </summary>
+        /// <value>A list of valid identifiers, or an empty list when no suggestions apply.</value>
+        public IReadOnlyList<string> Suggestions { get; }
     }
 }

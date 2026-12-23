@@ -64,16 +64,48 @@ namespace AIO.Core.Mcp
         /// </example>
         private async Task<ToolCallOutcome> ExecuteFileHandlerAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            // Parse and validate handler selection inputs.
-            var requestedHandlerId = JsonUtil.GetString(args, "handler_id");
-            var path = RequireString(args, "path");
-            var operation = JsonUtil.GetString(args, "operation") ?? "inspect";
+            // Parse and validate handler selection inputs (with forgiving aliases).
+            var requestedHandlerId = GetStringArgument(args, "handler_id", "handlerId", "handler", "id");
+            var path = RequireString(args, "path", "file", "file_path", "filePath", "filename");
+            var operation = GetStringArgument(args, "operation", "op", "action") ?? "inspect";
 
             // Copy the options object defensively so plugin code cannot alias caller JSON state.
-            var options = args.TryGetProperty("options", out var optionsElement) && optionsElement.ValueKind == JsonValueKind.Object
-                ? optionsElement.Clone()
-                : AioJson.EmptyObject();
-            var timeoutMs = Math.Clamp(JsonUtil.GetInt(args, "timeout_ms", 30_000), 1, 86_400_000);
+            var options = AioJson.EmptyObject();
+            if (TryGetArgument(args, out var optionsElement, "options", "args", "parameters") &&
+                optionsElement.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+            {
+                if (optionsElement.ValueKind == JsonValueKind.Object)
+                {
+                    options = optionsElement.Clone();
+                }
+                else if (optionsElement.ValueKind == JsonValueKind.String)
+                {
+                    try
+                    {
+                        var parsed = JsonNode.Parse(optionsElement.GetString() ?? "");
+                        if (parsed is not JsonObject parsedObject)
+                        {
+                            throw new JsonException();
+                        }
+
+                        options = JsonSerializer.SerializeToElement(parsedObject, AioJson.Options);
+                    }
+                    catch (JsonException)
+                    {
+                        throw new AioToolException(
+                            "invalid_arguments",
+                            "Argument 'options' must be a JSON object or a string containing a JSON object.");
+                    }
+                }
+                else
+                {
+                    throw new AioToolException(
+                        "invalid_arguments",
+                        "Argument 'options' must be a JSON object or a string containing a JSON object.");
+                }
+            }
+
+            var timeoutMs = Math.Clamp(GetIntArgument(args, "timeout_ms", 30_000, "timeoutMs", "timeout"), 1, 86_400_000);
             var absolutePath = ResolveProjectPath(path);
             var relativePath = _runtime.Project.ToProjectRelativePath(absolutePath);
 
@@ -89,7 +121,12 @@ namespace AIO.Core.Mcp
             if (!string.IsNullOrWhiteSpace(requestedHandlerId))
             {
                 handler = _runtime.Registries.FileTypes.GetHandler(requestedHandlerId)
-                    ?? throw new AioToolException("file_handler_not_found", $"File handler '{requestedHandlerId}' is not registered.");
+                    ?? throw NotFoundWithSuggestions(
+                        "file_handler_not_found",
+                        "File handler",
+                        requestedHandlerId,
+                        "Use get_file_handlers to discover handlers.",
+                        FileHandlerCandidates());
 
                 // Explicit handlers must advertise support for the requested operation.
                 if (!handler.Descriptor.Operations.Contains(operation, StringComparer.OrdinalIgnoreCase))
@@ -242,27 +279,56 @@ namespace AIO.Core.Mcp
         /// </example>
         private async Task<ToolCallOutcome> PrepareTaskAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var description = RequireString(args, "description").Trim();
+            var description = RequireString(
+                args,
+                "description",
+                "goal",
+                "message",
+                "task",
+                "request",
+                "prompt").Trim();
 
             // Establish actual project context; new/empty projects may supply an explicit stack.
             var projectContext = await _runtime.ProjectIntelligence.GetContextAsync(
                 _runtime.GlobalConfig.Runtime, refresh: false, cancellationToken);
             JsonObject? explicitStack = null;
-            if (args.TryGetProperty("stack", out var stackElement) &&
+            if (TryGetArgument(args, out var stackElement, "stack", "explicit_stack", "explicitStack") &&
                 stackElement.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
             {
-                if (stackElement.ValueKind != JsonValueKind.Object)
+                if (stackElement.ValueKind == JsonValueKind.Object)
                 {
-                    throw new AioToolException("invalid_arguments", "Argument 'stack' must be a JSON object.");
+                    explicitStack = JsonNode.Parse(stackElement.GetRawText()) as JsonObject;
                 }
+                else if (stackElement.ValueKind == JsonValueKind.String)
+                {
+                    try
+                    {
+                        explicitStack = JsonNode.Parse(stackElement.GetString() ?? "") as JsonObject;
+                    }
+                    catch (JsonException)
+                    {
+                        explicitStack = null;
+                    }
 
-                explicitStack = JsonNode.Parse(stackElement.GetRawText()) as JsonObject;
+                    if (explicitStack is null)
+                    {
+                        throw new AioToolException(
+                            "invalid_arguments",
+                            "Argument 'stack' must be a JSON object or a string containing a JSON object.");
+                    }
+                }
+                else
+                {
+                    throw new AioToolException(
+                        "invalid_arguments",
+                        "Argument 'stack' must be a JSON object or a string containing a JSON object.");
+                }
             }
 
             // Normalize optional context into plain text: strings are used directly, objects/primitives
             // are captured as raw JSON so the entire supplied context is searchable.
             var contextText = "";
-            if (args.TryGetProperty("context", out var contextElement) &&
+            if (TryGetArgument(args, out var contextElement, "context", "details", "chat", "facts") &&
                 contextElement.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
             {
                 contextText = contextElement.ValueKind == JsonValueKind.String
@@ -270,174 +336,63 @@ namespace AIO.Core.Mcp
                     : contextElement.GetRawText();
             }
 
-            // Bound combined text length and tokenize once for every scoring pass.
-            var combinedText = TextSearch.Truncate($"{description} {contextText}", 4000);
-            var tokens = TextSearch.Tokenize(combinedText);
-            var maxCapabilities = Math.Clamp(JsonUtil.GetInt(args, "max_capabilities", 12), 1, 30);
-            var maxSkills = Math.Clamp(JsonUtil.GetInt(args, "max_skills", 5), 0, 20);
-
-            // Find top categories with a positive relevance score to bias capability/skill ranking.
-            var categoryHits = _runtime.Registries.Categories.Search(new CategoryQuery
+            // Task type hints and an optional caller-selected tool shortlist. The shortlist is validated,
+            // dependency-expanded and then bound to the workflow so unlisted capabilities require an
+            // explicit check_in amendment before execution.
+            var taskTypes = new List<string>();
+            var singleTaskType = GetStringArgument(args, "task_type", "taskType", "category", "category_id");
+            if (!string.IsNullOrWhiteSpace(singleTaskType))
             {
-                Query = combinedText,
-                Limit = 5,
-                Offset = 0
-            }).Where(hit => hit.Score > 0).ToList();
-
-            var selectedCategories = new JsonArray();
-            foreach (var hit in categoryHits)
-            {
-                var category = hit.Category;
-                selectedCategories.Add(new JsonObject
-                {
-                    ["id"] = category.Id,
-                    ["name"] = category.Name,
-                    ["description"] = TextSearch.Truncate(category.Description, 240),
-                    ["tags"] = ProjectIntelligence.ToJsonArray(category.Tags),
-                    ["parent"] = category.Parent,
-                    ["capabilityCount"] = category.Capabilities.Count,
-                    ["skillCount"] = category.Skills.Count,
-                    ["contributingPlugins"] = ProjectIntelligence.ToJsonArray(category.ContributingPlugins),
-                    ["score"] = Math.Round(hit.Score, 2),
-                    ["reasons"] = ProjectIntelligence.ToJsonArray(hit.Reasons)
-                });
+                taskTypes.Add(singleTaskType.Trim());
             }
 
-            // Score every permitted capability: own text score plus category affinity bonuses.
-            var capabilityCandidates = new List<(RegisteredCapability Capability, double Score, List<string> Reasons, PermissionEvaluation Availability)>();
-            foreach (var capability in _runtime.Registries.Capabilities.All())
+            foreach (var value in GetStringArrayArgument(args, "task_types", "taskTypes", "categories"))
             {
-                // Cooperative cancellation while iterating potentially large registries.
-                cancellationToken.ThrowIfCancellationRequested();
-
-                // Blocked capabilities are never recommended because they cannot be executed.
-                var availability = _runtime.Registries.Capabilities.Evaluate(capability);
-                if (!availability.Allowed)
+                if (!string.IsNullOrWhiteSpace(value) &&
+                    !taskTypes.Contains(value.Trim(), StringComparer.OrdinalIgnoreCase))
                 {
-                    continue;
+                    taskTypes.Add(value.Trim());
                 }
-
-                var descriptor = capability.Descriptor;
-
-                // Build a searchable blob from descriptive metadata across all relevant fields.
-                var searchable = $"{descriptor.Description} {string.Join(' ', descriptor.Tags)} " +
-                                 $"{string.Join(' ', descriptor.Categories)} {string.Join(' ', descriptor.Inputs)} " +
-                                 $"{string.Join(' ', descriptor.Outputs)}";
-
-                // Base score from token matching; zero tokens means no text signal.
-                var ownScore = tokens.Count == 0
-                    ? 0
-                    : TextSearch.ScoreTokens(tokens, descriptor.Id, descriptor.Name, searchable,
-                        descriptor.Tags, descriptor.Categories, descriptor.Skills);
-                var reasons = TextSearch.MatchReasons(tokens, descriptor.Id, descriptor.Name, searchable,
-                    descriptor.Tags, descriptor.Categories).ToList();
-                double score = ownScore;
-
-                // Category affinity: add a scaled category score plus a fixed floor bonus.
-                foreach (var categoryHit in categoryHits)
-                {
-                    if (descriptor.Categories.Contains(categoryHit.Category.Id, StringComparer.OrdinalIgnoreCase))
-                    {
-                        score += categoryHit.Score * 0.35 + 2.0;
-                        reasons.Add($"category: {categoryHit.Category.Id}");
-                    }
-                }
-
-                // Discard candidates with no positive signal.
-                if (score <= 0)
-                {
-                    continue;
-                }
-
-                capabilityCandidates.Add((capability, score, reasons.Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList(), availability));
             }
 
-            // Deterministic ranking: descending score, then capability id ascending.
-            var topCapabilities = capabilityCandidates
-                .OrderByDescending(c => c.Score)
-                .ThenBy(c => c.Capability.Descriptor.Id, StringComparer.OrdinalIgnoreCase)
-                .Take(maxCapabilities)
-                .ToList();
-            var selectedCapabilityIds = topCapabilities
-                .Select(c => c.Capability.Descriptor.Id)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var requestedToolShortlist = GetStringArrayArgument(
+                args,
+                "tool_shortlist",
+                "toolShortlist",
+                "shortlist",
+                "tools",
+                "selected_capabilities",
+                "capabilities");
+            var requestedShortlistSkills = GetStringArrayArgument(
+                args,
+                "shortlist_skills",
+                "shortlistSkills",
+                "skills",
+                "selected_skills");
+            var maxCapabilities = Math.Clamp(
+                GetIntArgument(args, "max_capabilities", 8, "maxCapabilities", "max_tools"),
+                1,
+                30);
+            var maxSkills = Math.Clamp(
+                GetIntArgument(args, "max_skills", 3, "maxSkills"),
+                0,
+                20);
 
-            var capabilitiesJson = new JsonArray();
-            foreach (var candidate in topCapabilities)
-            {
-                var item = CompactCapability(candidate.Capability, candidate.Availability);
-                item["score"] = Math.Round(candidate.Score, 2);
-                item["reasons"] = ProjectIntelligence.ToJsonArray(candidate.Reasons);
-                capabilitiesJson.Add(item);
-            }
+            // Run Core goal/task-type/dependency intelligence over the chat + real project context.
+            var analysis = _runtime.TaskIntelligence.Analyze(
+                description,
+                contextText,
+                projectContext,
+                taskTypes,
+                requestedToolShortlist,
+                requestedShortlistSkills,
+                maxCapabilities,
+                maxSkills,
+                cancellationToken);
 
-            // Score skills: own text score, category affinity bonus and related-capability bonus.
-            var skillCandidates = new List<(RegisteredSkill Skill, double Score, List<string> Reasons)>();
-            foreach (var skill in _runtime.Registries.Skills.All())
-            {
-                var descriptor = skill.Descriptor;
-
-                // Skills are matched against description, examples, workflow guidance, categories and
-                // required capabilities.
-                var searchable = $"{descriptor.Description} {string.Join(' ', descriptor.Examples)} " +
-                                 $"{string.Join(' ', descriptor.WorkflowGuidance)} {string.Join(' ', descriptor.Categories)} " +
-                                 $"{string.Join(' ', descriptor.RequiredCapabilities)}";
-                var score = tokens.Count == 0
-                    ? 0
-                    : TextSearch.ScoreTokens(tokens, descriptor.Id, descriptor.Name, searchable,
-                        descriptor.Categories, descriptor.Categories, descriptor.Examples);
-                var reasons = TextSearch.MatchReasons(tokens, descriptor.Id, descriptor.Name, searchable,
-                    descriptor.Categories, descriptor.Categories, descriptor.Examples).ToList();
-
-                // Category affinity uses a smaller weight than capabilities (0.25 scale, 1.0 floor).
-                foreach (var categoryHit in categoryHits)
-                {
-                    if (descriptor.Categories.Contains(categoryHit.Category.Id, StringComparer.OrdinalIgnoreCase))
-                    {
-                        score += categoryHit.Score * 0.25 + 1.0;
-                        reasons.Add($"category: {categoryHit.Category.Id}");
-                    }
-                }
-
-                // Strong bonus when the skill requires or recommends an already selected capability.
-                var relatedCapability = descriptor.RequiredCapabilities
-                    .Concat(descriptor.RecommendedCapabilities)
-                    .FirstOrDefault(id => selectedCapabilityIds.Contains(id));
-                if (relatedCapability is not null)
-                {
-                    score += 2.5;
-                    reasons.Add($"capability: {relatedCapability}");
-                }
-
-                // Discard candidates with no positive signal.
-                if (score <= 0)
-                {
-                    continue;
-                }
-
-                skillCandidates.Add((skill, score, reasons.Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList()));
-            }
-
-            // Deterministic skill ranking: descending score, then skill id ascending.
-            var topSkills = skillCandidates
-                .OrderByDescending(s => s.Score)
-                .ThenBy(s => s.Skill.Descriptor.Id, StringComparer.OrdinalIgnoreCase)
-                .Take(maxSkills)
-                .ToList();
-            var skillsJson = new JsonArray();
-            foreach (var candidate in topSkills)
-            {
-                var item = CompactSkill(candidate.Skill);
-                item["score"] = Math.Round(candidate.Score, 2);
-                item["reasons"] = ProjectIntelligence.ToJsonArray(candidate.Reasons);
-                skillsJson.Add(item);
-            }
-
-            // Derive a dependency-ordered workflow over the selected capabilities and create a task id.
-            var workflow = BuildSuggestedWorkflow(topCapabilities.Select(c => c.Capability).ToList());
             var taskId = "task_" + Guid.NewGuid().ToString("N");
             var createdAt = DateTimeOffset.UtcNow;
-            var recommendedSkillIds = topSkills.Select(candidate => candidate.Skill.Descriptor.Id).ToList();
+            var recommendedSkillIds = analysis.ShortlistSkillIds.ToList();
 
             // A new prepared task always starts a fresh lifecycle at the first stage so coding work
             // cannot inherit implementation authority from a previous task or mid-workflow state.
@@ -450,13 +405,22 @@ namespace AIO.Core.Mcp
                 stageReset = true;
             }
 
-            _runtime.Workflow.BeginTask(taskId, description, projectContext, explicitStack, recommendedSkillIds);
+            _runtime.Workflow.BeginTask(
+                taskId,
+                description,
+                projectContext,
+                explicitStack,
+                recommendedSkillIds,
+                analysis.ShortlistCapabilityIds,
+                analysis.TaskTypeIds,
+                analysis.Goal);
             var workflowStatus = _runtime.Workflow.ToJson();
             var stage = _runtime.Stages.Current;
             var plan = new JsonObject
             {
                 ["taskId"] = taskId,
                 ["description"] = description,
+                ["goal"] = analysis.Goal,
                 ["contextProvided"] = contextText.Length > 0,
                 ["createdAt"] = createdAt.ToString("O"),
                 ["stageReset"] = stageReset,
@@ -479,29 +443,47 @@ namespace AIO.Core.Mcp
                 },
                 ["technologyStack"] = workflowStatus["technologyStack"]?.DeepClone(),
                 ["workflow"] = workflowStatus.DeepClone(),
+                ["taskUnderstanding"] = analysis.TaskUnderstanding.DeepClone(),
+                ["clarifyingQuestions"] = analysis.TaskUnderstanding["clarification"]?["questions"]?.DeepClone() ?? new JsonArray(),
+                ["toolShortlist"] = analysis.ToolShortlist.DeepClone(),
+                ["hotPath"] = analysis.HotPath.DeepClone(),
+                ["dependencies"] = analysis.Dependencies.DeepClone(),
                 ["skillDiscovery"] = new JsonObject
                 {
                     ["mandatory"] = true,
                     ["discovered"] = workflowStatus["skillsDiscovered"]?.DeepClone() ?? false,
                     ["rankingProvided"] = true,
                     ["recommendedSkillIds"] = ProjectIntelligence.ToJsonArray(recommendedSkillIds),
+                    ["shortlistSkillIds"] = ProjectIntelligence.ToJsonArray(recommendedSkillIds),
                     ["requiredSkillPool"] = workflowStatus["requiredSkillPool"]?.DeepClone(),
                     ["minimumRelevantSkills"] = workflowStatus["skillsRequiredToLoad"]?.DeepClone(),
                     ["loadedSkills"] = workflowStatus["loadedSkills"]?.DeepClone(),
                     ["languageCoverage"] = workflowStatus["languageSkillCoverage"]?.DeepClone()
                 },
                 // Clone arrays so later tool responses cannot mutate the saved plan copy.
-                ["categories"] = selectedCategories.DeepClone(),
-                ["capabilities"] = capabilitiesJson.DeepClone(),
-                ["skills"] = skillsJson.DeepClone(),
-                ["suggestedWorkflow"] = ProjectIntelligence.ToJsonArray(workflow),
+                ["categories"] = analysis.Categories.DeepClone(),
+                ["capabilities"] = analysis.Capabilities.DeepClone(),
+                ["skills"] = analysis.Skills.DeepClone(),
+                ["suggestedWorkflow"] = analysis.SuggestedWorkflow.DeepClone(),
                 ["loadedSkills"] = ProjectIntelligence.ToJsonArray(_runtime.Session.SnapshotLoadedSkills()),
+                ["nextActions"] = ProjectIntelligence.ToJsonArray(
+                [
+                    "State the inferred goal/task type and answer taskUnderstanding.researchQuestions (what installed plugins/capabilities could help solve this task — useful options, not only strict dependencies?); if taskUnderstanding.clarification.needed is true, ask one concise question with the supplied options and recommended default, otherwise proceed with the stated assumptions.",
+                    "Search installed plugins/capabilities/skills organically before planning or using generic tools; use returned suggestions/Did-you-mean hints when an identifier misses; if installed plugins do not cover a useful need, load the internal aio-official-plugins skill and use aio.plugin.official.search to find official aio-mcp plugins, then ask the user whether they want to use/install any before acting. Official plugin discovery is host-only (built-in aio.core), never third-party.",
+                    "Load shortlist skills with load_skill (mandatory research evidence); search_skills first if additional specialist knowledge is needed.",
+                    "Execute the shortlisted capabilities in hotPath/suggestedWorkflow order using execute_capability with this taskId; aio.guide.explain is always allowed for knowledge-first answers.",
+                    "If a needed capability is missing from toolShortlist, amend first via check_in event=tool_shortlist_amendment with details.toolShortlistAdd and a reason."
+                ]),
                 ["notes"] = ProjectIntelligence.ToJsonArray(
                 [
                     "AIO-MCP coordinates the lifecycle: comply with get_stage, check_in and set_stage gates; do not skip stages.",
+                    "AIO-MCP-first: prioritise AIO MCP tools/capabilities over generic shell/file tools; use CodeIntelligence for all source inspection and edits when available, and record any genuine capability gap with check_in.",
                     "CodeIntelligence is the authoritative interface for coding work; consult it before generic shell/file tools and use its capabilities whenever they apply.",
                     "MANDATORY: the technology stack above comes from actual project context; do not infer the stack from wording alone.",
+                    "BINDING TOOL SHORTLIST: execute only toolShortlist capabilities (except aio.guide.explain) unless you first amend the shortlist via check_in(event='tool_shortlist_amendment', details={toolShortlistAdd:[...], reason:'...'}).",
+                    "OFFICIAL PLUGINS: official aio-mcp plugin discovery is a host-only built-in aio.core feature (skill aio-official-plugins + capability aio.plugin.official.search); never search or present third-party repos as official, and always ask the user before installing or trusting a plugin.",
                     "MANDATORY: call search_skills and load at least two relevant skills (or all available when fewer) with load_skill before advancing from research; follow their instructions throughout the task.",
+                    "Resolve missing details from built-in skills, guide topics, project context and toolShortlist dependencies first; ask the user only for information not covered by those, with concrete options and a recommended default.",
                     "Call check_in with evidence and advance with set_stage only when get_stage reports no missingRequirements.",
                     "Use get_capability for input schemas and full metadata before executing a capability.",
                     "Pass this taskId when executing capabilities to keep execution traces linked to the plan."
@@ -623,38 +605,75 @@ namespace AIO.Core.Mcp
         /// </example>
         private async Task<ToolCallOutcome> ExecuteCapabilityAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var capabilityId = RequireString(args, "capability_id");
+            var capabilityId = RequireString(args, "capability_id", "capabilityId", "capability", "id", "name");
+
+            // Resolve first so unknown identifiers produce helpful "did you mean" suggestions.
+            var registeredCapability = _runtime.Registries.Capabilities.Get(capabilityId)
+                ?? throw NotFoundWithSuggestions(
+                    "capability_not_found",
+                    "Capability",
+                    capabilityId,
+                    "Use search_capabilities to discover valid capability ids and get_capability for schemas.",
+                    CapabilityCandidates());
 
             // Enforce AIO-MCP coding lifecycle gates before a mutating capability can run.
-            var registeredCapability = _runtime.Registries.Capabilities.Get(capabilityId);
             _runtime.Workflow.ValidateCapabilityExecution(registeredCapability, capabilityId);
 
-            // Capability arguments must be a JSON object; clone to detach from the request DOM.
+            // Enforce the binding tool shortlist (aio.guide.explain is always allowed) and record the
+            // attempted execution so shortlist adherence and hot-path progress are visible.
+            _runtime.Workflow.ValidateToolShortlist(registeredCapability, capabilityId);
+            _runtime.Workflow.RecordCapabilityExecution(capabilityId);
+
+            // Capability arguments must be a JSON object; accept common aliases and a JSON object
+            // string so loosely typed clients still work.
             var capabilityArgs = AioJson.EmptyObject();
-            if (args.TryGetProperty("arguments", out var argumentsElement) &&
+            if (TryGetArgument(args, out var argumentsElement, "arguments", "args", "parameters", "params", "input") &&
                 argumentsElement.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
             {
-                if (argumentsElement.ValueKind != JsonValueKind.Object)
+                if (argumentsElement.ValueKind == JsonValueKind.Object)
+                {
+                    capabilityArgs = argumentsElement.Clone();
+                }
+                else if (argumentsElement.ValueKind == JsonValueKind.String)
+                {
+                    try
+                    {
+                        var parsed = JsonNode.Parse(argumentsElement.GetString() ?? "");
+                        if (parsed is not JsonObject parsedObject)
+                        {
+                            throw new JsonException();
+                        }
+
+                        capabilityArgs = JsonSerializer.SerializeToElement(parsedObject, AioJson.Options);
+                    }
+                    catch (JsonException)
+                    {
+                        throw new AioToolException(
+                            "invalid_arguments",
+                            "The 'arguments' field must be a JSON object or a string containing a JSON object.");
+                    }
+                }
+                else
                 {
                     throw new AioToolException("invalid_arguments", "The 'arguments' field must be a JSON object.");
                 }
-
-                capabilityArgs = argumentsElement.Clone();
             }
 
-            var taskId = JsonUtil.GetString(args, "task_id");
-            var asyncMode = JsonUtil.GetBool(args, "async", false);
+            var taskId = GetStringArgument(args, "task_id", "taskId", "task");
+            var asyncMode = GetBoolArgument(args, "async", false, "async_mode", "background");
 
             // Wait duration bounds how long this MCP call blocks; 0 means return immediately.
-            var waitMs = Math.Clamp(JsonUtil.GetInt(args, "wait_ms", _runtime.GlobalConfig.Runtime.DefaultWaitMs), 0, 86_400_000);
+            var waitMs = Math.Clamp(
+                GetIntArgument(args, "wait_ms", _runtime.GlobalConfig.Runtime.DefaultWaitMs, "waitMs", "wait"),
+                0,
+                86_400_000);
 
             // Hard execution timeout is optional and only honored when supplied as an integer number.
             int? timeoutMs = null;
-            if (args.TryGetProperty("timeout_ms", out var timeoutElement) &&
-                timeoutElement.ValueKind == JsonValueKind.Number &&
-                timeoutElement.TryGetInt32(out var requestedTimeout))
+            var timeoutRaw = GetStringArgument(args, "timeout_ms", "timeoutMs", "timeout");
+            if (int.TryParse(timeoutRaw, out var parsedTimeout))
             {
-                timeoutMs = Math.Clamp(requestedTimeout, 1, 86_400_000);
+                timeoutMs = Math.Clamp(parsedTimeout, 1, 86_400_000);
             }
 
             // Start the execution with the current session's loaded skills and caller cancellation.
@@ -729,7 +748,7 @@ namespace AIO.Core.Mcp
         /// </example>
         private Task<ToolCallOutcome> GetExecutionStatusAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var executionId = RequireString(args, "execution_id");
+            var executionId = RequireString(args, "execution_id", "executionId", "execution", "id");
             if (!_runtime.Executions.TryGetStatus(executionId, out var payload))
             {
                 throw new AioToolException("execution_not_found", $"Execution '{executionId}' was not found.");
@@ -763,7 +782,7 @@ namespace AIO.Core.Mcp
         /// </example>
         private Task<ToolCallOutcome> GetExecutionResultAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var executionId = RequireString(args, "execution_id");
+            var executionId = RequireString(args, "execution_id", "executionId", "execution", "id");
 
             // Caller chooses whether to override the inline-size threshold behavior.
             var inline = JsonUtil.GetBool(args, "inline", false);
@@ -801,7 +820,7 @@ namespace AIO.Core.Mcp
         /// </example>
         private Task<ToolCallOutcome> CancelExecutionAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var executionId = RequireString(args, "execution_id");
+            var executionId = RequireString(args, "execution_id", "executionId", "execution", "id");
             var cancelled = _runtime.Executions.RequestCancel(executionId, out var errorCode, out var message);
 
             // Unknown execution ids are protocol-level errors rather than negative cancellation results.
@@ -848,7 +867,7 @@ namespace AIO.Core.Mcp
         /// </example>
         private Task<ToolCallOutcome> InspectExecutionAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var executionId = RequireString(args, "execution_id");
+            var executionId = RequireString(args, "execution_id", "executionId", "execution", "id");
             if (!_runtime.Executions.TryInspect(executionId, out var payload))
             {
                 throw new AioToolException("execution_not_found", $"Execution '{executionId}' was not found.");

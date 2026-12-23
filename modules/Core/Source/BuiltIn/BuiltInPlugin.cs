@@ -15,6 +15,17 @@ namespace AIO.Core.BuiltIn
     {
         public const string PluginId = "aio.core";
         public const string DisplayName = "AIO Core";
+        public const string OfficialPluginSearchCapabilityId = "aio.plugin.official.search";
+        public const string OfficialPluginsSkillId = "aio-official-plugins";
+
+        public static bool IsHostReservedCapabilityId(string? capabilityId) =>
+            !string.IsNullOrWhiteSpace(capabilityId) &&
+            capabilityId.StartsWith("aio.plugin.official.", StringComparison.OrdinalIgnoreCase);
+
+        public static bool IsHostReservedSkillId(string? skillId) =>
+            !string.IsNullOrWhiteSpace(skillId) &&
+            (string.Equals(skillId, OfficialPluginsSkillId, StringComparison.OrdinalIgnoreCase) ||
+             skillId.StartsWith("aio-official-", StringComparison.OrdinalIgnoreCase));
 
         public static string ToProjectRelativePath(AIO.Sdk.Execution.IProjectContext project, string absolutePath)
         {
@@ -25,7 +36,8 @@ namespace AIO.Core.BuiltIn
             string.Equals(pluginId, PluginId, StringComparison.OrdinalIgnoreCase);
 
         public static AioPermission DeclaredPermissions =>
-            AioPermission.FileSystemRead | AioPermission.FileSystemWrite | AioPermission.ProcessExecution;
+            AioPermission.FileSystemRead | AioPermission.FileSystemWrite |
+            AioPermission.ProcessExecution | AioPermission.NetworkAccess;
 
         public void Configure(IPluginBuilder builder)
         {
@@ -75,15 +87,40 @@ namespace AIO.Core.BuiltIn
                         "How do I configure plugin permissions and trust?",
                         "What built-in skills and capabilities are available?"
                     ]
+                })
+                .AddCategory(new TaskCategoryDescriptor
+                {
+                    Id = "aio.official-plugins",
+                    Name = "Official AIO MCP Plugins",
+                    Description =
+                        "Search the official aio-mcp GitHub organisation for plugin repositories, pull their " +
+                        "READMEs and installation instructions, and ask the user whether they want to use any " +
+                        "official plugins. Host-only internal feature of the built-in aio.core plugin.",
+                    Tags =
+                    [
+                        "aio-mcp", "official", "plugin", "plugins", "github", "repository", "readme",
+                        "install", "discovery", "catalog", "internal"
+                    ],
+                    Related = ["aio.plugin-development"],
+                    Capabilities = [OfficialPluginSearchCapabilityId],
+                    Skills = [OfficialPluginsSkillId],
+                    Examples =
+                    [
+                        "Search official aio-mcp plugins for C# code intelligence or git tooling",
+                        "What official aio-mcp plugins can help with this task?",
+                        "Show the README and install command for an official aio-mcp plugin"
+                    ]
                 });
 
             var explain = new ExplainCapability();
             var create = new PluginCreateCapability();
             var test = new PluginTestCapability();
+            var official = new OfficialPluginSearchCapability();
             builder
                 .AddCapability(explain.Describe(), explain.ExecuteAsync)
                 .AddCapability(create.Describe(), create.ExecuteAsync)
-                .AddCapability(test.Describe(), test.ExecuteAsync);
+                .AddCapability(test.Describe(), test.ExecuteAsync)
+                .AddCapability(official.Describe(), official.ExecuteAsync);
 
             foreach (var skill in BuiltInSkills.All)
             {
@@ -104,8 +141,8 @@ namespace AIO.Core.BuiltIn
             Name = DisplayName,
             Version = GetVersion(),
             Description =
-                "Built-in AIO Core plugin providing self-documenting AIO MCP guides, plugin project scaffolding, " +
-                "plugin test tooling, authoring skills and help task categories.",
+                "Built-in AIO Core plugin providing self-documenting AIO MCP guides, official plugin catalogue " +
+                "search, plugin project scaffolding, plugin test tooling, authoring skills and help task categories.",
             Publisher = "aio-mcp",
             SdkVersion = AioSdkInfo.Version,
             EntryAssembly = "AIO.Core.dll",
@@ -114,7 +151,8 @@ namespace AIO.Core.BuiltIn
             [
                 nameof(AioPermission.FileSystemRead),
                 nameof(AioPermission.FileSystemWrite),
-                nameof(AioPermission.ProcessExecution)
+                nameof(AioPermission.ProcessExecution),
+                nameof(AioPermission.NetworkAccess)
             ],
             Contributions = new ContributionsInfo
             {

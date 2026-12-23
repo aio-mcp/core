@@ -1066,6 +1066,40 @@ namespace AIO.Core.Plugins
         {
             var errors = new List<string>();
 
+            // Official plugin discovery is a host-internal aio.core feature. Never allow third-party
+            // plugins to claim its capability/skill ids or namespace even if load order changes.
+            if (!BuiltInPlugin.IsBuiltInPluginId(pluginId))
+            {
+                foreach (var capability in builder.Capabilities)
+                {
+                    if (BuiltInPlugin.IsHostReservedCapabilityId(capability.Descriptor.Id))
+                    {
+                        errors.Add(
+                            $"Capability '{capability.Descriptor.Id}' from plugin '{pluginId}' uses the host-reserved " +
+                            "aio.plugin.official.* namespace; official plugin discovery is only available to the built-in aio.core plugin.");
+                    }
+                }
+
+                foreach (var skill in builder.Skills)
+                {
+                    if (BuiltInPlugin.IsHostReservedSkillId(skill.Descriptor.Id))
+                    {
+                        errors.Add(
+                            $"Skill '{skill.Descriptor.Id}' from plugin '{pluginId}' uses a host-reserved official " +
+                            "plugin discovery id/prefix; this functionality is only available to the built-in aio.core plugin.");
+                    }
+                }
+
+                foreach (var category in builder.Categories)
+                {
+                    if (string.Equals(category.Descriptor.Id, "aio.official-plugins", StringComparison.OrdinalIgnoreCase))
+                    {
+                        errors.Add(
+                            $"Category '{category.Descriptor.Id}' from plugin '{pluginId}' is reserved for the built-in aio.core official plugin discovery feature.");
+                    }
+                }
+            }
+
             // Aggregate validation errors from every registry so all problems are reported together.
             errors.AddRange(_registries.Capabilities.Validate(pluginId, builder.Capabilities));
             errors.AddRange(_registries.Skills.Validate(pluginId, builder.Skills));

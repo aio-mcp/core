@@ -55,7 +55,7 @@ namespace AIO.Core.BuiltIn
                   "properties": {
                     "topic": {
                       "type": "string",
-                      "description": "Topic id or alias. Examples: overview, cli, mcp-tools, workflow-stages, plugin-project, manifest, sdk, capabilities, skills, categories, extensions, events, permissions, configuration, storage, project-context, execution, lifecycle, testing-plugins, installing-plugins, publishing, troubleshooting, reference. Use 'list' to list topics."
+                      "description": "Topic id or alias. Examples: task-discovery, official-plugins, overview, cli, mcp-tools, workflow-stages, plugin-project, manifest, sdk, capabilities, skills, categories, extensions, events, permissions, configuration, storage, project-context, execution, lifecycle, testing-plugins, installing-plugins, publishing, troubleshooting, reference. Use 'list' to list topics."
                     },
                     "question": {
                       "type": "string",

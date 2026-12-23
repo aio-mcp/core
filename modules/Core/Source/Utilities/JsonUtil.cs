@@ -142,6 +142,48 @@ namespace AIO.Core.Utilities
         }
 
         /// <summary>
+        /// Reads a property from a JSON object using forgiving name matching: exact names first, then
+        /// case-insensitive and separator-insensitive comparison (capability_id, capabilityId,
+        /// capability-id and CAPABILITY_ID all resolve to the same property).
+        /// </summary>
+        /// <param name="obj">The JSON value expected to be an object.</param>
+        /// <param name="name">The property name to read.</param>
+        /// <param name="value">When found, receives the matching property value; otherwise default.</param>
+        /// <returns><see langword="true"/> when a matching property exists; otherwise <see langword="false"/>.</returns>
+        public static bool TryGetProperty(JsonElement obj, string name, out JsonElement value)
+        {
+            value = default;
+            if (obj.ValueKind != JsonValueKind.Object || string.IsNullOrWhiteSpace(name))
+            {
+                return false;
+            }
+
+            // Exact match wins; then compare normalized names so capability_id, capabilityId,
+            // capability-id and CAPABILITY_ID are all accepted.
+            if (obj.TryGetProperty(name, out value))
+            {
+                return true;
+            }
+
+            var normalized = NormalizePropertyName(name);
+            foreach (var property in obj.EnumerateObject())
+            {
+                if (string.Equals(NormalizePropertyName(property.Name), normalized, StringComparison.Ordinal))
+                {
+                    value = property.Value;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string NormalizePropertyName(string name)
+        {
+            return new string(name.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        }
+
+        /// <summary>
         /// Reads an integer property from a JSON object, accepting either a numeric or a numeric string value.
         /// </summary>
         /// <param name="obj">The JSON value expected to be an object.</param>
@@ -156,7 +198,7 @@ namespace AIO.Core.Utilities
         public static int GetInt(JsonElement obj, string name, int defaultValue)
         {
             // Only inspect properties when the target is itself a JSON object.
-            if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var value))
+            if (TryGetProperty(obj, name, out var value))
             {
                 // Numeric JSON values must fit in a 32-bit signed integer.
                 if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number))
@@ -188,12 +230,31 @@ namespace AIO.Core.Utilities
         /// </example>
         public static bool GetBool(JsonElement obj, string name, bool defaultValue)
         {
-            if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var value))
+            if (TryGetProperty(obj, name, out var value))
             {
-                // Only accept an actual JSON boolean; strings and numbers fall back to the default.
                 if (value.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 {
                     return value.GetBoolean();
+                }
+
+                // Accept common loosely typed boolean spellings from clients and LLMs.
+                if (value.ValueKind == JsonValueKind.String)
+                {
+                    var text = value.GetString()?.Trim().ToLowerInvariant();
+                    if (text is "true" or "1" or "yes" or "on")
+                    {
+                        return true;
+                    }
+
+                    if (text is "false" or "0" or "no" or "off")
+                    {
+                        return false;
+                    }
+                }
+
+                if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number))
+                {
+                    return number != 0;
                 }
             }
 
@@ -213,10 +274,18 @@ namespace AIO.Core.Utilities
         /// </example>
         public static string? GetString(JsonElement obj, string name)
         {
-            if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var value) &&
-                value.ValueKind == JsonValueKind.String)
+            if (TryGetProperty(obj, name, out var value))
             {
-                return value.GetString();
+                if (value.ValueKind == JsonValueKind.String)
+                {
+                    return value.GetString();
+                }
+
+                // Be forgiving: allow numeric/boolean JSON scalars where a string identifier is expected.
+                if (value.ValueKind is JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
+                {
+                    return value.GetRawText();
+                }
             }
 
             return null;
@@ -235,20 +304,72 @@ namespace AIO.Core.Utilities
         /// </example>
         public static IReadOnlyList<string> GetStringArray(JsonElement obj, string name)
         {
-            if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var value) &&
-                value.ValueKind == JsonValueKind.Array)
+            if (!TryGetProperty(obj, name, out var value))
             {
-                return value.EnumerateArray()
-                    // Ignore non-string array entries rather than failing the whole read.
-                    .Where(item => item.ValueKind == JsonValueKind.String)
-                    .Select(item => item.GetString())
-                    // Drop null, empty, and whitespace-only strings.
-                    .Where(item => !string.IsNullOrWhiteSpace(item))
-                    .Select(item => item!)
-                    .ToList();
+                return [];
             }
 
-            return [];
+            if (value.ValueKind == JsonValueKind.String)
+            {
+                var single = value.GetString();
+                return string.IsNullOrWhiteSpace(single) ? [] : [single];
+            }
+
+            if (value.ValueKind == JsonValueKind.Object)
+            {
+                var single = ReadArrayItem(value);
+                return string.IsNullOrWhiteSpace(single) ? [] : [single];
+            }
+
+            if (value.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var results = new List<string>();
+            foreach (var item in value.EnumerateArray())
+            {
+                var text = ReadArrayItem(item);
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    results.Add(text);
+                }
+            }
+
+            return results;
+        }
+
+        private static string? ReadArrayItem(JsonElement item)
+        {
+            if (item.ValueKind == JsonValueKind.String)
+            {
+                return item.GetString()?.Trim();
+            }
+
+            if (item.ValueKind is JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
+            {
+                return item.GetRawText();
+            }
+
+            // Forgiving object items: accept id/value/name or capability/skill/plugin identifier keys.
+            if (item.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var key in new[]
+                         {
+                             "id", "value", "name", "capability_id", "capabilityId",
+                             "skill_id", "skillId", "plugin_id", "pluginId"
+                         })
+                {
+                    if (TryGetProperty(item, key, out var nested) &&
+                        nested.ValueKind == JsonValueKind.String &&
+                        !string.IsNullOrWhiteSpace(nested.GetString()))
+                    {
+                        return nested.GetString()!.Trim();
+                    }
+                }
+            }
+
+            return null;
         }
 
         /// <summary>
@@ -267,11 +388,27 @@ namespace AIO.Core.Utilities
         /// </example>
         public static JsonObject? GetObject(JsonElement obj, string name)
         {
-            if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var value) &&
-                value.ValueKind == JsonValueKind.Object)
+            if (!TryGetProperty(obj, name, out var value))
+            {
+                return null;
+            }
+
+            if (value.ValueKind == JsonValueKind.Object)
             {
                 // Re-parse the raw text to obtain a detached node tree rather than a JsonElement view.
                 return JsonNode.Parse(value.GetRawText()) as JsonObject;
+            }
+
+            if (value.ValueKind == JsonValueKind.String)
+            {
+                try
+                {
+                    return JsonNode.Parse(value.GetString() ?? "") as JsonObject;
+                }
+                catch (JsonException)
+                {
+                    return null;
+                }
             }
 
             return null;

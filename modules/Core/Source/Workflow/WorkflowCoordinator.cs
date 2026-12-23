@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using AIO.Core.Mcp;
 using AIO.Core.Registries;
 using AIO.Core.Stages;
+using AIO.Core.Utilities;
 using AIO.Sdk;
 using AIO.Sdk.Skills;
 
@@ -25,6 +26,10 @@ namespace AIO.Core.Workflow
         private readonly List<WorkflowCheckIn> _checkIns = [];
         private readonly List<string> _recommendedSkillIds = [];
         private readonly List<string> _requiredSkillPool = [];
+        private readonly List<string> _toolShortlist = [];
+        private readonly List<string> _taskTypes = [];
+        private readonly HashSet<string> _executedCapabilities = new(StringComparer.OrdinalIgnoreCase);
+        private readonly List<string> _shortlistAmendments = [];
         private readonly HashSet<string> _stackLanguageIds = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _projectExtensions = new(StringComparer.OrdinalIgnoreCase);
 
@@ -36,6 +41,7 @@ namespace AIO.Core.Workflow
         private bool _codingTask;
         private string? _taskId;
         private string? _taskDescription;
+        private string? _goalSummary;
         private JsonObject? _technologyStack;
 
         internal WorkflowCoordinator(AioRuntime runtime)
@@ -52,24 +58,59 @@ namespace AIO.Core.Workflow
         /// <param name="projectContext">The current project context snapshot.</param>
         /// <param name="explicitStack">Optional user-declared stack for new or empty projects.</param>
         /// <param name="recommendedSkillIds">Task-relevant skills ranked by prepare_task.</param>
+        /// <param name="toolShortlist">Binding capability shortlist selected by the caller or auto-derived conservatively.</param>
+        /// <param name="taskTypes">Inferred or requested task type identifiers for the task.</param>
+        /// <param name="goalSummary">Short normalized goal summary for the prepared task.</param>
         public void BeginTask(
             string taskId,
             string description,
             JsonObject? projectContext,
             JsonObject? explicitStack,
-            IReadOnlyList<string> recommendedSkillIds)
+            IReadOnlyList<string> recommendedSkillIds,
+            IReadOnlyList<string>? toolShortlist = null,
+            IReadOnlyList<string>? taskTypes = null,
+            string? goalSummary = null)
         {
             lock (_gate)
             {
                 _taskId = taskId;
                 _taskDescription = description;
+                _goalSummary = goalSummary;
                 _checkIns.Clear();
                 _recommendedSkillIds.Clear();
                 _requiredSkillPool.Clear();
+                _toolShortlist.Clear();
+                _taskTypes.Clear();
+                _executedCapabilities.Clear();
+                _shortlistAmendments.Clear();
                 _stackLanguageIds.Clear();
                 _projectExtensions.Clear();
                 _checkInForCurrentStage = false;
                 _recommendedSkillIds.AddRange(recommendedSkillIds);
+                if (toolShortlist is not null)
+                {
+                    foreach (var capabilityId in toolShortlist)
+                    {
+                        if (!string.IsNullOrWhiteSpace(capabilityId) &&
+                            !_toolShortlist.Contains(capabilityId, StringComparer.OrdinalIgnoreCase))
+                        {
+                            _toolShortlist.Add(capabilityId.Trim());
+                        }
+                    }
+                }
+
+                if (taskTypes is not null)
+                {
+                    foreach (var taskType in taskTypes)
+                    {
+                        if (!string.IsNullOrWhiteSpace(taskType) &&
+                            !_taskTypes.Contains(taskType, StringComparer.OrdinalIgnoreCase))
+                        {
+                            _taskTypes.Add(taskType.Trim());
+                        }
+                    }
+                }
+
                 _taskPrepared = true;
                 _projectContextInspected = false;
                 _stackIdentified = false;
@@ -160,10 +201,15 @@ namespace AIO.Core.Workflow
                 _codingTask = false;
                 _taskId = null;
                 _taskDescription = null;
+                _goalSummary = null;
                 _technologyStack = null;
                 _checkIns.Clear();
                 _recommendedSkillIds.Clear();
                 _requiredSkillPool.Clear();
+                _toolShortlist.Clear();
+                _taskTypes.Clear();
+                _executedCapabilities.Clear();
+                _shortlistAmendments.Clear();
                 _stackLanguageIds.Clear();
                 _projectExtensions.Clear();
             }
@@ -249,6 +295,258 @@ namespace AIO.Core.Workflow
             }
         }
 
+        /// <summary>
+        /// Enforces the binding tool shortlist produced or amended for the prepared task.
+        /// Executing a capability outside the shortlist requires an explicit check_in amendment first.
+        /// The knowledge-first <c>aio.guide.explain</c> capability is always allowed.
+        /// </summary>
+        /// <param name="capability">The registered capability being executed, when found.</param>
+        /// <param name="capabilityId">The requested capability identifier.</param>
+        /// <exception cref="AioToolException">
+        /// Thrown with <c>tool_shortlist_deviation</c> when the capability is not in the binding shortlist.
+        /// </exception>
+        public void ValidateToolShortlist(RegisteredCapability? capability, string capabilityId)
+        {
+            if (capability is null)
+            {
+                return;
+            }
+
+            if (string.Equals(capabilityId, "aio.guide.explain", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            lock (_gate)
+            {
+                if (!_taskPrepared || _toolShortlist.Count == 0)
+                {
+                    return;
+                }
+
+                if (_toolShortlist.Contains(capabilityId, StringComparer.OrdinalIgnoreCase) ||
+                    IsRequiredDependencyOfShortlistLocked(capabilityId))
+                {
+                    return;
+                }
+
+                var current = string.Join(", ", _toolShortlist);
+                throw new AioToolException(
+                    "tool_shortlist_deviation",
+                    $"Capability '{capabilityId}' is outside the binding tool shortlist [{current}]. " +
+                    $"Use the shortlisted capabilities in hotPath order, or amend the shortlist first with " +
+                    $"check_in event=\"tool_shortlist_amendment\" details={{\"toolShortlistAdd\":[\"{capabilityId}\"],\"reason\":\"...\"}}.");
+            }
+        }
+
+        /// <summary>
+        /// Records that a capability was attempted so shortlist adherence and hot-path progress are visible.
+        /// </summary>
+        /// <param name="capabilityId">The capability identifier about to be executed.</param>
+        public void RecordCapabilityExecution(string capabilityId)
+        {
+            lock (_gate)
+            {
+                if (_taskPrepared && !string.IsNullOrWhiteSpace(capabilityId))
+                {
+                    _executedCapabilities.Add(capabilityId);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Adds, removes or replaces capabilities in the binding tool shortlist. Adds automatically include
+        /// required capability dependencies so amended work can execute safely.
+        /// </summary>
+        /// <param name="add">Capability ids to add.</param>
+        /// <param name="remove">Capability ids to remove.</param>
+        /// <param name="set">Optional replacement tool shortlist.</param>
+        /// <param name="reason">Why the shortlist changed.</param>
+        /// <returns>A JSON summary of the shortlist amendment.</returns>
+        public JsonObject AmendToolShortlist(
+            IReadOnlyList<string>? add,
+            IReadOnlyList<string>? remove,
+            IReadOnlyList<string>? set,
+            string? reason)
+        {
+            lock (_gate)
+            {
+                if (!_taskPrepared)
+                {
+                    throw new AioToolException(
+                        "workflow_task_required",
+                        "Call prepare_task before amending the tool shortlist.");
+                }
+
+                var added = new List<string>();
+                var addedDependencies = new List<string>();
+                var removed = new List<string>();
+
+                if (set is not null)
+                {
+                    if (set.Count == 0)
+                    {
+                        throw new AioToolException(
+                            "invalid_arguments",
+                            "toolShortlistSet must contain at least one capability id; omit it to add or remove selectively.");
+                    }
+
+                    _toolShortlist.Clear();
+                    foreach (var raw in set)
+                    {
+                        AddToShortlistLocked(raw, added, addedDependencies);
+                    }
+                }
+
+                if (remove is not null)
+                {
+                    foreach (var raw in remove)
+                    {
+                        if (string.IsNullOrWhiteSpace(raw))
+                        {
+                            continue;
+                        }
+
+                        var id = raw.Trim();
+                        if (_toolShortlist.RemoveAll(existing => string.Equals(existing, id, StringComparison.OrdinalIgnoreCase)) > 0)
+                        {
+                            removed.Add(id);
+                        }
+                    }
+                }
+
+                if (add is not null)
+                {
+                    foreach (var raw in add)
+                    {
+                        AddToShortlistLocked(raw, added, addedDependencies);
+                    }
+                }
+
+                var note = string.IsNullOrWhiteSpace(reason) ? "no reason supplied" : reason.Trim();
+                if (added.Count > 0 || removed.Count > 0 || set is not null)
+                {
+                    _shortlistAmendments.Add(
+                        $"added=[{string.Join(", ", added)}], removed=[{string.Join(", ", removed)}], reason={note}");
+                    if (_shortlistAmendments.Count > 20)
+                    {
+                        _shortlistAmendments.RemoveRange(0, _shortlistAmendments.Count - 20);
+                    }
+                }
+
+                return new JsonObject
+                {
+                    ["changed"] = added.Count > 0 || removed.Count > 0 || set is not null,
+                    ["added"] = ToJsonArray(added),
+                    ["addedDependencies"] = ToJsonArray(addedDependencies),
+                    ["removed"] = ToJsonArray(removed),
+                    ["toolShortlist"] = ToJsonArray(_toolShortlist),
+                    ["reason"] = note
+                };
+            }
+        }
+
+        private void AddToShortlistLocked(string? raw, List<string> added, List<string> addedDependencies)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return;
+            }
+
+            var id = raw.Trim();
+            var capability = _runtime.Registries.Capabilities.Get(id);
+            if (capability is null)
+            {
+                var suggestions = TextSearch.Suggest(
+                    id,
+                    _runtime.Registries.Capabilities.All()
+                        .Select(candidate => (candidate.Descriptor.Id, (string?)candidate.Descriptor.Name)),
+                    3);
+                var message = $"Capability '{id}' in the tool shortlist amendment is not registered. " +
+                              "Use search_capabilities to discover valid capability ids.";
+                if (suggestions.Count > 0)
+                {
+                    message += $" Did you mean {string.Join(", ", suggestions.Select(s => $"'{s}'"))}?";
+                }
+
+                throw new AioToolException("capability_not_found", message, suggestions);
+            }
+
+            if (!_toolShortlist.Contains(capability.Descriptor.Id, StringComparer.OrdinalIgnoreCase))
+            {
+                _toolShortlist.Add(capability.Descriptor.Id);
+                added.Add(capability.Descriptor.Id);
+            }
+
+            AddRequiredDependenciesLocked(capability, addedDependencies, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        }
+
+        private void AddRequiredDependenciesLocked(
+            RegisteredCapability capability,
+            List<string> addedDependencies,
+            HashSet<string> visited)
+        {
+            foreach (var dependencyId in capability.Descriptor.Requires)
+            {
+                if (!visited.Add(dependencyId))
+                {
+                    continue;
+                }
+
+                var dependency = _runtime.Registries.Capabilities.Get(dependencyId);
+                if (dependency is null)
+                {
+                    continue;
+                }
+
+                if (!_toolShortlist.Contains(dependency.Descriptor.Id, StringComparer.OrdinalIgnoreCase))
+                {
+                    _toolShortlist.Add(dependency.Descriptor.Id);
+                    addedDependencies.Add(dependency.Descriptor.Id);
+                }
+
+                AddRequiredDependenciesLocked(dependency, addedDependencies, visited);
+            }
+        }
+
+        private bool IsRequiredDependencyOfShortlistLocked(string capabilityId)
+        {
+            foreach (var shortlistedId in _toolShortlist)
+            {
+                if (DependsOnLocked(shortlistedId, capabilityId, new HashSet<string>(StringComparer.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool DependsOnLocked(string ancestorId, string targetId, HashSet<string> visited)
+        {
+            if (!visited.Add(ancestorId))
+            {
+                return false;
+            }
+
+            var capability = _runtime.Registries.Capabilities.Get(ancestorId);
+            if (capability is null)
+            {
+                return false;
+            }
+
+            foreach (var dependency in capability.Descriptor.Requires)
+            {
+                if (string.Equals(dependency, targetId, StringComparison.OrdinalIgnoreCase) ||
+                    DependsOnLocked(dependency, targetId, visited))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         /// <summary>Returns the current mandatory workflow state and gate requirements as JSON.</summary>
         /// <returns>A detailed workflow status object for instructions, tools and resources.</returns>
         public JsonObject ToJson()
@@ -276,11 +574,29 @@ namespace AIO.Core.Workflow
                     });
                 }
 
+                var executedShortlisted = _toolShortlist.Count(id =>
+                    _executedCapabilities.Contains(id));
+                var unexecutedShortlist = _toolShortlist
+                    .Where(id => !_executedCapabilities.Contains(id))
+                    .ToList();
                 return new JsonObject
                 {
                     ["authority"] = "AIO-MCP coordinates the software development lifecycle; CodeIntelligence owns coding-project analysis and code changes; skills supply specialist guidance; the LLM reasons and executes within this workflow.",
                     ["taskId"] = _taskId,
                     ["taskDescription"] = _taskDescription,
+                    ["goalSummary"] = _goalSummary,
+                    ["taskTypes"] = ToJsonArray(_taskTypes),
+                    ["toolShortlist"] = ToJsonArray(_toolShortlist),
+                    ["shortlistBinding"] = _toolShortlist.Count > 0,
+                    ["executedCapabilities"] = ToJsonArray(_executedCapabilities),
+                    ["unexecutedShortlist"] = ToJsonArray(unexecutedShortlist),
+                    ["shortlistAmendments"] = ToJsonArray(_shortlistAmendments),
+                    ["shortlistAdherence"] = new JsonObject
+                    {
+                        ["shortlisted"] = _toolShortlist.Count,
+                        ["executed"] = executedShortlisted,
+                        ["totalExecuted"] = _executedCapabilities.Count
+                    },
                     ["codingTask"] = _codingTask,
                     ["taskPrepared"] = _taskPrepared,
                     ["projectContextInspected"] = _projectContextInspected,
@@ -320,6 +636,11 @@ namespace AIO.Core.Workflow
                 {
                     ["stage"] = _runtime.Stages.Current.StageName,
                     ["stageIndex"] = _runtime.Stages.CurrentIndex,
+                    ["taskId"] = _taskId,
+                    ["goalSummary"] = _goalSummary,
+                    ["taskTypes"] = ToJsonArray(_taskTypes),
+                    ["toolShortlist"] = ToJsonArray(_toolShortlist),
+                    ["executedCapabilities"] = ToJsonArray(_executedCapabilities),
                     ["taskPrepared"] = _taskPrepared,
                     ["codingTask"] = _codingTask,
                     ["stackIdentified"] = _stackIdentified,

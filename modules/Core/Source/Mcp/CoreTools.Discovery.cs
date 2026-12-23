@@ -52,14 +52,14 @@ namespace AIO.Core.Mcp
         private async Task<ToolCallOutcome> SearchTaskCategoriesAsync(JsonElement args, CancellationToken cancellationToken)
         {
             // Parse, normalize and clamp query inputs.
-            var query = JsonUtil.GetString(args, "query");
-            var tags = JsonUtil.GetStringArray(args, "tags");
+            var query = GetStringArgument(args, "query", "q", "search", "text", "goal");
+            var tags = GetStringArrayArgument(args, "tags", "tag");
             RequireNarrowing(
                 !string.IsNullOrWhiteSpace(query) || tags.Count > 0,
                 "search_task_categories",
                 "query or tags");
-            var limit = Math.Clamp(JsonUtil.GetInt(args, "limit", 5), 1, 25);
-            var offset = Math.Max(0, JsonUtil.GetInt(args, "offset", 0));
+            var limit = Math.Clamp(GetIntArgument(args, "limit", 5, "max_results", "count"), 1, 25);
+            var offset = Math.Max(0, GetIntArgument(args, "offset", 0, "skip"));
             var request = new CategoryQuery { Query = query, Tags = tags, Limit = limit, Offset = offset };
             var hits = _runtime.Registries.Categories.Search(request);
             var total = _runtime.Registries.Categories.CountSearch(request);
@@ -94,8 +94,8 @@ namespace AIO.Core.Mcp
             // Handler is synchronous; await keeps the uniform async signature without blocking.
             await Task.CompletedTask;
 
-            // Result envelope includes pagination metadata and a truncation flag.
-            return ToolCallOutcome.Ok(new JsonObject
+            // Result envelope includes pagination metadata, a truncation flag and suggestions when empty.
+            var payload = new JsonObject
             {
                 ["query"] = query,
                 ["total"] = total,
@@ -103,7 +103,19 @@ namespace AIO.Core.Mcp
                 ["offset"] = offset,
                 ["truncated"] = offset + categories.Count < total,
                 ["categories"] = categories
-            });
+            };
+            if (total == 0 && !string.IsNullOrWhiteSpace(query))
+            {
+                var suggestions = TextSearch.Suggest(query, CategoryCandidates(), 5);
+                if (suggestions.Count > 0)
+                {
+                    payload["suggestions"] = ProjectIntelligence.ToJsonArray(suggestions);
+                    payload["hint"] = "No categories matched. Did you mean: " +
+                                      string.Join(", ", suggestions.Select(s => $"'{s}'")) + "?";
+                }
+            }
+
+            return ToolCallOutcome.Ok(payload);
         }
 
         /// <summary>
@@ -128,9 +140,14 @@ namespace AIO.Core.Mcp
         /// </example>
         private Task<ToolCallOutcome> GetTaskCategoryAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var id = RequireString(args, "category_id");
+            var id = RequireString(args, "category_id", "categoryId", "category", "id", "name");
             var category = _runtime.Registries.Categories.Get(id)
-                ?? throw new AioToolException("category_not_found", $"Task category '{id}' was not found. Use search_task_categories to discover categories.");
+                ?? throw NotFoundWithSuggestions(
+                    "category_not_found",
+                    "Task category",
+                    id,
+                    "Use search_task_categories to discover categories.",
+                    CategoryCandidates());
 
             // Expand capability identifiers into compact capability summaries where still registered.
             var capabilities = new JsonArray();
@@ -226,16 +243,23 @@ namespace AIO.Core.Mcp
             // Build the registry query with normalized pagination and optional filters.
             var request = new CapabilityQuery
             {
-                Query = JsonUtil.GetString(args, "query"),
-                Tags = JsonUtil.GetStringArray(args, "tags"),
-                Category = JsonUtil.GetString(args, "category"),
-                InputType = JsonUtil.GetString(args, "input_type"),
-                OutputType = JsonUtil.GetString(args, "output_type"),
-                PluginId = JsonUtil.GetString(args, "plugin_id"),
-                IncludeUnavailable = JsonUtil.GetBool(args, "include_unavailable", false),
-                Limit = Math.Clamp(JsonUtil.GetInt(args, "limit", 5), 1, 25),
-                Offset = Math.Max(0, JsonUtil.GetInt(args, "offset", 0))
+                Query = GetStringArgument(args, "query", "q", "search", "text", "goal"),
+                Tags = GetStringArrayArgument(args, "tags", "tag", "required_tags"),
+                Category = GetStringArgument(args, "category", "category_id", "task_type"),
+                InputType = GetStringArgument(args, "input_type", "inputType", "input"),
+                OutputType = GetStringArgument(args, "output_type", "outputType", "output"),
+                PluginId = GetStringArgument(args, "plugin_id", "pluginId", "plugin"),
+                IncludeUnavailable = GetBoolArgument(args, "include_unavailable", false, "includeUnavailable"),
+                Limit = Math.Clamp(GetIntArgument(args, "limit", 5, "max_results", "count"), 1, 25),
+                Offset = Math.Max(0, GetIntArgument(args, "offset", 0, "skip"))
             };
+            // Also accept "type" as a forgiving alias for input_type when no explicit input_type exists.
+            if (string.IsNullOrWhiteSpace(request.InputType) &&
+                GetStringArgument(args, "type") is { } typeAlias &&
+                request.OutputType is null)
+            {
+                request = request with { InputType = typeAlias };
+            }
             RequireNarrowing(
                 !string.IsNullOrWhiteSpace(request.Query) ||
                 request.Tags.Count > 0 ||
@@ -263,7 +287,7 @@ namespace AIO.Core.Mcp
                 capabilities.Add(item);
             }
 
-            return Task.FromResult(ToolCallOutcome.Ok(new JsonObject
+            var payload = new JsonObject
             {
                 ["query"] = request.Query,
                 ["total"] = total,
@@ -271,7 +295,19 @@ namespace AIO.Core.Mcp
                 ["offset"] = request.Offset,
                 ["truncated"] = request.Offset + capabilities.Count < total,
                 ["capabilities"] = capabilities
-            }));
+            };
+            if (total == 0 && !string.IsNullOrWhiteSpace(request.Query))
+            {
+                var suggestions = TextSearch.Suggest(request.Query, CapabilityCandidates(), 5);
+                if (suggestions.Count > 0)
+                {
+                    payload["suggestions"] = ProjectIntelligence.ToJsonArray(suggestions);
+                    payload["hint"] = "No capabilities matched. Did you mean: " +
+                                      string.Join(", ", suggestions.Select(s => $"'{s}'")) + "?";
+                }
+            }
+
+            return Task.FromResult(ToolCallOutcome.Ok(payload));
         }
 
         /// <summary>
@@ -295,9 +331,14 @@ namespace AIO.Core.Mcp
         /// </example>
         private Task<ToolCallOutcome> GetCapabilityAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var id = RequireString(args, "capability_id");
+            var id = RequireString(args, "capability_id", "capabilityId", "capability", "id", "name");
             var capability = _runtime.Registries.Capabilities.Get(id)
-                ?? throw new AioToolException("capability_not_found", $"Capability '{id}' was not found. Use search_capabilities to discover capabilities.");
+                ?? throw NotFoundWithSuggestions(
+                    "capability_not_found",
+                    "Capability",
+                    id,
+                    "Use search_capabilities to discover capabilities.",
+                    CapabilityCandidates());
 
             // Evaluate current permission policy and locate the contributing plugin.
             var availability = _runtime.Registries.Capabilities.Evaluate(capability);
@@ -377,13 +418,13 @@ namespace AIO.Core.Mcp
             // Build the skill query with clamped pagination and optional filters.
             var request = new SkillQuery
             {
-                Query = JsonUtil.GetString(args, "query"),
-                Category = JsonUtil.GetString(args, "category"),
-                Capability = JsonUtil.GetString(args, "capability"),
-                FileType = JsonUtil.GetString(args, "file_type"),
-                Tag = JsonUtil.GetString(args, "tag"),
-                Limit = Math.Clamp(JsonUtil.GetInt(args, "limit", 5), 1, 25),
-                Offset = Math.Max(0, JsonUtil.GetInt(args, "offset", 0))
+                Query = GetStringArgument(args, "query", "q", "search", "text", "goal"),
+                Category = GetStringArgument(args, "category", "category_id", "task_type"),
+                Capability = GetStringArgument(args, "capability", "capability_id", "capabilityId"),
+                FileType = GetStringArgument(args, "file_type", "fileType", "extension", "ext"),
+                Tag = GetStringArgument(args, "tag", "tags") ?? GetStringArrayArgument(args, "tags", "tag").FirstOrDefault(),
+                Limit = Math.Clamp(GetIntArgument(args, "limit", 5, "max_results", "count"), 1, 25),
+                Offset = Math.Max(0, GetIntArgument(args, "offset", 0, "skip"))
             };
             RequireNarrowing(
                 !string.IsNullOrWhiteSpace(request.Query) ||
@@ -412,7 +453,7 @@ namespace AIO.Core.Mcp
                 skills.Add(item);
             }
 
-            return Task.FromResult(ToolCallOutcome.Ok(new JsonObject
+            var payload = new JsonObject
             {
                 ["query"] = request.Query,
                 ["total"] = total,
@@ -421,7 +462,19 @@ namespace AIO.Core.Mcp
                 ["truncated"] = request.Offset + skills.Count < total,
                 ["skills"] = skills,
                 ["workflow"] = _runtime.Workflow.ToSummaryJson()
-            }));
+            };
+            if (total == 0 && !string.IsNullOrWhiteSpace(request.Query))
+            {
+                var suggestions = TextSearch.Suggest(request.Query, SkillCandidates(), 5);
+                if (suggestions.Count > 0)
+                {
+                    payload["suggestions"] = ProjectIntelligence.ToJsonArray(suggestions);
+                    payload["hint"] = "No skills matched. Did you mean: " +
+                                      string.Join(", ", suggestions.Select(s => $"'{s}'")) + "?";
+                }
+            }
+
+            return Task.FromResult(ToolCallOutcome.Ok(payload));
         }
 
         /// <summary>
@@ -451,14 +504,20 @@ namespace AIO.Core.Mcp
         /// </example>
         private Task<ToolCallOutcome> LoadSkillAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var skillId = RequireString(args, "skill_id");
+            var skillId = RequireString(args, "skill_id", "skillId", "skill", "id", "name");
 
             // Resolve the skill plus all transitive dependencies in dependency order.
             var resolution = _runtime.Registries.Skills.ResolveLoad(skillId);
             if (!resolution.Success)
             {
-                throw new AioToolException(resolution.ErrorCode ?? "skill_load_failed",
-                    resolution.Error ?? $"Skill '{skillId}' could not be loaded.");
+                var suggestions = TextSearch.Suggest(skillId, SkillCandidates(), 3);
+                var message = resolution.Error ?? $"Skill '{skillId}' could not be loaded.";
+                if (suggestions.Count > 0)
+                {
+                    message += $" Did you mean {string.Join(", ", suggestions.Select(suggestion => $"'{suggestion}'"))}?";
+                }
+
+                throw new AioToolException(resolution.ErrorCode ?? "skill_load_failed", message, suggestions);
             }
 
             // Record all resolved skill ids in session state and return the full loaded set.
@@ -537,16 +596,29 @@ namespace AIO.Core.Mcp
         /// </example>
         private Task<ToolCallOutcome> UnloadSkillAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var skillId = RequireString(args, "skill_id");
+            var skillId = RequireString(args, "skill_id", "skillId", "skill", "id", "name");
 
             // Remove from session state; false simply means it was not currently loaded.
             var removed = _runtime.Session.UnloadSkill(skillId);
-            return Task.FromResult(ToolCallOutcome.Ok(new JsonObject
+            var known = _runtime.Registries.Skills.Get(skillId) is not null;
+            var payload = new JsonObject
             {
                 ["skillId"] = skillId,
                 ["unloaded"] = removed,
+                ["known"] = known,
                 ["loadedSkillIds"] = ProjectIntelligence.ToJsonArray(_runtime.Session.SnapshotLoadedSkills())
-            }));
+            };
+            if (!known)
+            {
+                var suggestions = TextSearch.Suggest(skillId, SkillCandidates(), 3);
+                if (suggestions.Count > 0)
+                {
+                    payload["suggestions"] = ProjectIntelligence.ToJsonArray(suggestions);
+                    payload["hint"] = $"Skill '{skillId}' is not registered. Did you mean {string.Join(", ", suggestions.Select(s => $"'{s}'"))}?";
+                }
+            }
+
+            return Task.FromResult(ToolCallOutcome.Ok(payload));
         }
 
         /// <summary>
@@ -571,9 +643,14 @@ namespace AIO.Core.Mcp
         /// </example>
         private Task<ToolCallOutcome> GetPluginInformationAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var pluginId = RequireString(args, "plugin_id");
+            var pluginId = RequireString(args, "plugin_id", "pluginId", "plugin", "id", "name");
             var plugin = _runtime.Plugins.Get(pluginId)
-                ?? throw new AioToolException("plugin_not_found", $"Plugin '{pluginId}' is not installed or discovered.");
+                ?? throw NotFoundWithSuggestions(
+                    "plugin_not_found",
+                    "Plugin",
+                    pluginId,
+                    "Use search capabilities/skills or get_platform_status to discover installed plugins.",
+                    PluginCandidates());
             return Task.FromResult(ToolCallOutcome.Ok(BuildPluginInformation(plugin)));
         }
 
@@ -598,7 +675,7 @@ namespace AIO.Core.Mcp
         private async Task<ToolCallOutcome> GetProjectContextAsync(JsonElement args, CancellationToken cancellationToken)
         {
             // Delegate caching/incremental scan semantics to the project intelligence service.
-            var refresh = JsonUtil.GetBool(args, "refresh", false);
+            var refresh = GetBoolArgument(args, "refresh", false, "force", "rescan");
             var context = await _runtime.ProjectIntelligence.GetContextAsync(
                 _runtime.GlobalConfig.Runtime, refresh, cancellationToken);
             var snapshot = (JsonObject)context.DeepClone();
@@ -639,12 +716,12 @@ namespace AIO.Core.Mcp
             // Build the file type query with normalized pagination and filters.
             var request = new FileTypeQuery
             {
-                Query = JsonUtil.GetString(args, "query"),
-                Extension = JsonUtil.GetString(args, "extension"),
-                Category = JsonUtil.GetString(args, "category"),
-                PluginId = JsonUtil.GetString(args, "plugin_id"),
-                Limit = Math.Clamp(JsonUtil.GetInt(args, "limit", 5), 1, 25),
-                Offset = Math.Max(0, JsonUtil.GetInt(args, "offset", 0))
+                Query = GetStringArgument(args, "query", "q", "search", "text"),
+                Extension = GetStringArgument(args, "extension", "ext", "suffix"),
+                Category = GetStringArgument(args, "category", "category_id"),
+                PluginId = GetStringArgument(args, "plugin_id", "pluginId", "plugin"),
+                Limit = Math.Clamp(GetIntArgument(args, "limit", 5, "max_results", "count"), 1, 25),
+                Offset = Math.Max(0, GetIntArgument(args, "offset", 0, "skip"))
             };
             RequireNarrowing(
                 !string.IsNullOrWhiteSpace(request.Query) ||
@@ -672,7 +749,7 @@ namespace AIO.Core.Mcp
                 types.Add(item);
             }
 
-            return Task.FromResult(ToolCallOutcome.Ok(new JsonObject
+            var payload = new JsonObject
             {
                 ["query"] = request.Query,
                 ["total"] = total,
@@ -680,7 +757,19 @@ namespace AIO.Core.Mcp
                 ["offset"] = request.Offset,
                 ["truncated"] = request.Offset + types.Count < total,
                 ["fileTypes"] = types
-            }));
+            };
+            if (total == 0 && !string.IsNullOrWhiteSpace(request.Query))
+            {
+                var suggestions = TextSearch.Suggest(request.Query, FileTypeCandidates(), 5);
+                if (suggestions.Count > 0)
+                {
+                    payload["suggestions"] = ProjectIntelligence.ToJsonArray(suggestions);
+                    payload["hint"] = "No file types matched. Did you mean: " +
+                                      string.Join(", ", suggestions.Select(s => $"'{s}'")) + "?";
+                }
+            }
+
+            return Task.FromResult(ToolCallOutcome.Ok(payload));
         }
 
         /// <summary>
@@ -709,7 +798,7 @@ namespace AIO.Core.Mcp
         /// </example>
         private Task<ToolCallOutcome> DetectFileTypeAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var path = RequireString(args, "path");
+            var path = RequireString(args, "path", "file", "file_path", "filePath", "filename");
 
             // Resolve to an absolute project path and derive the normalized project-relative path.
             var absolutePath = ResolveProjectPath(path);
@@ -772,9 +861,9 @@ namespace AIO.Core.Mcp
         /// </example>
         private Task<ToolCallOutcome> GetFileHandlersAsync(JsonElement args, CancellationToken cancellationToken)
         {
-            var fileTypeId = JsonUtil.GetString(args, "file_type_id");
-            var path = JsonUtil.GetString(args, "path");
-            var operation = JsonUtil.GetString(args, "operation");
+            var fileTypeId = GetStringArgument(args, "file_type_id", "fileTypeId", "file_type", "fileType", "type_id", "type", "id");
+            var path = GetStringArgument(args, "path", "file", "file_path", "filePath", "filename");
+            var operation = GetStringArgument(args, "operation", "op", "action");
             var ids = new List<string>();
 
             // Resolve target file type ids: explicit id wins, otherwise detect from the path.
@@ -782,7 +871,12 @@ namespace AIO.Core.Mcp
             {
                 if (_runtime.Registries.FileTypes.GetType(fileTypeId) is null)
                 {
-                    throw new AioToolException("file_type_not_found", $"File type '{fileTypeId}' is not registered.");
+                    throw NotFoundWithSuggestions(
+                        "file_type_not_found",
+                        "File type",
+                        fileTypeId,
+                        "Use search_file_types to discover registered file types.",
+                        FileTypeCandidates());
                 }
 
                 ids.Add(fileTypeId);

@@ -305,12 +305,22 @@ namespace AIO.Core.Execution
                 }
             }
 
-            // Resolve the capability; missing capabilities fail immediately.
+            // Resolve the capability; missing capabilities fail immediately with closest matches.
             var capability = _registries.Capabilities.Get(capabilityId);
             if (capability is null)
             {
-                return CompleteImmediateFailure(record, "capability_not_found",
-                    $"Capability '{capabilityId}' is not registered.");
+                var suggestions = TextSearch.Suggest(
+                    capabilityId,
+                    _registries.Capabilities.All()
+                        .Select(candidate => (candidate.Descriptor.Id, (string?)candidate.Descriptor.Name)),
+                    3);
+                var message = $"Capability '{capabilityId}' is not registered.";
+                if (suggestions.Count > 0)
+                {
+                    message += $" Did you mean {string.Join(", ", suggestions.Select(s => $"'{s}'"))}?";
+                }
+
+                return CompleteImmediateFailure(record, "capability_not_found", message);
             }
 
             // Associate the plugin and evaluate permissions before scheduling work.
