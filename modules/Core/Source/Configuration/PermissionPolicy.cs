@@ -1,3 +1,4 @@
+using AIO.Core.BuiltIn;
 using AIO.Sdk;
 
 namespace AIO.Core.Configuration
@@ -164,7 +165,8 @@ namespace AIO.Core.Configuration
         /// if (policy.IsTrusted("acme.tools")) { /* trusted */ }
         /// </code>
         /// </example>
-        public bool IsTrusted(string pluginId) => _trustedPlugins.Contains(pluginId);
+        public bool IsTrusted(string pluginId) =>
+            BuiltInPlugin.IsBuiltInPluginId(pluginId) || _trustedPlugins.Contains(pluginId);
 
         /// <summary>
         /// Gets the set of trusted plugin identifiers.
@@ -259,6 +261,13 @@ namespace AIO.Core.Configuration
         /// </example>
         public AioPermission ComputeEffective(string pluginId)
         {
+            // Built-in host plugins (aio.core) run as part of the platform and are always granted
+            // every permission they declare; policy restrictions apply to third-party plugins.
+            if (BuiltInPlugin.IsBuiltInPluginId(pluginId))
+            {
+                return Enum.GetValues<AioPermission>().Aggregate(AioPermission.None, (current, value) => current | value);
+            }
+
             // Global base grants, optionally extended by grants specific to this plugin.
             var granted = Parse(global: true, _global.Permissions.Granted);
             if (_global.Permissions.PluginGrants.TryGetValue(pluginId, out var pluginGrants))

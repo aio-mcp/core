@@ -65,11 +65,14 @@ Plugins live in their own repositories. This repository contains the CLI/runtime
 - **Event bus** — plugins publish and subscribe to shared events through `IPluginContext.Events`.
 - **Project context** — project structure, languages, dependencies and tests are shared across capabilities.
 - **Permissions** — capabilities declare what access they need, and policy decides what is granted.
+- **Built-in help and authoring** — the always-active, trusted `aio.core` plugin contributes `aio.guide.explain` (explains anything about AIO MCP), `aio.plugin.create` (scaffolds an empty or sample plugin project), `aio.plugin.test` (builds and smoke-tests a local plugin in dev mode), help task categories and six authoring/platform skills (`aio-plugin-authoring`, `aio-plugin-capabilities`, `aio-plugin-extensions`, `aio-plugin-testing`, `aio-plugin-publishing`, `aio-platform-guide`). The model is encouraged to use this built-in knowledge and related skills after each workflow stage before asking the user, and to present concrete options when user input is needed.
 - **Mandatory coding authority and workflow gates** — AIO MCP coordinates the lifecycle while CodeIntelligence (`aio.code-intelligence`) owns coding-project identification and code changes; server instructions, tool descriptions and project context establish this contract. Global/project stage configuration (`~/.aio-mcp/stages.json`, `.aio-mcp.json`) drives gated `get_stage`, `check_in` and `set_stage` transitions with mandatory stack identification, skill discovery/loading, check-ins and mutation blocking until implementation; resources include `aio://stages` and `aio://workflow`.
 
 ## Build a plugin
 
 The [plugin guide](https://aio-mcp.github.io/core/plugins/) walks through creating a plugin project, adding a manifest and installing it locally. The [plugin recipes](https://aio-mcp.github.io/core/plugins/recipes/) page shows working examples for capabilities, file handlers, skills, enrichers, context providers, tools, resources and capability composition.
+
+An MCP client can also build plugins through the built-in `aio.core` capabilities: `aio.plugin.create` scaffolds an empty or sample project, `aio.plugin.test` builds and smoke-tests it, and `aio.guide.explain` returns complete guides and related skills for any AIO MCP topic.
 
 ## Documentation
 

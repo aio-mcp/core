@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using AIO.Core.BuiltIn;
 using AIO.Core.Configuration;
 using AIO.Core.Logging;
 using AIO.Core.Registries;
@@ -339,6 +340,78 @@ namespace AIO.Core.Plugins
         public int ActiveCount => Plugins.Count(p => p.State == PluginState.Active);
 
         /// <summary>
+        /// Loads the built-in <c>aio.core</c> plugin and registers its contributions directly with
+        /// the platform registries. The built-in plugin has no external assembly and is always
+        /// active.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">
+        /// Thrown when the built-in contribution set fails registry validation.
+        /// </exception>
+        private void LoadBuiltInPlugin()
+        {
+            var builder = BuiltInPlugin.BuildContributions();
+            var validationErrors = ValidateContributions(BuiltInPlugin.PluginId, builder);
+            if (validationErrors.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    $"Built-in plugin '{BuiltInPlugin.PluginId}' has invalid contributions: {string.Join(" ", validationErrors)}");
+            }
+
+            var manifest = BuiltInPlugin.CreateManifest(builder);
+            var declared = BuiltInPlugin.DeclaredPermissions;
+            var now = DateTimeOffset.UtcNow;
+            var configuration = BuildConfiguration(BuiltInPlugin.PluginId);
+            var context = new PluginContextImpl(
+                BuiltInPlugin.PluginId,
+                new PluginStorage(_storage.GetPluginStoragePath(BuiltInPlugin.PluginId)),
+                _logger.ForPlugin(BuiltInPlugin.PluginId),
+                _project,
+                configuration,
+                _permissions,
+                _eventBus);
+            var entry = new LoadedPlugin
+            {
+                Manifest = manifest,
+                Extension = new DiscoveredExtension(
+                    manifest,
+                    $"built-in://{BuiltInPlugin.PluginId}/aio.plugin.json",
+                    AppContext.BaseDirectory,
+                    typeof(BuiltInPlugin).Assembly.Location),
+                DeclaredPermissions = declared,
+                ManifestPermissions = _permissions.Evaluate(
+                    BuiltInPlugin.PluginId,
+                    [declared],
+                    [declared]),
+                Builder = builder,
+                Context = context,
+                Instance = new BuiltInPlugin(),
+                State = PluginState.Active,
+                LoadedAt = now,
+                ActivatedAt = now
+            };
+
+            _registries.Capabilities.Register(BuiltInPlugin.PluginId, builder.Capabilities, declared);
+            _registries.Skills.Register(BuiltInPlugin.PluginId, builder.Skills);
+            _registries.Categories.Register(BuiltInPlugin.PluginId, builder.Categories);
+            _registries.FileTypes.Register(BuiltInPlugin.PluginId, builder.FileTypes, builder.FileHandlers, declared);
+            _registries.Enrichers.Register(BuiltInPlugin.PluginId, builder.Enrichers, declared);
+            _registries.ContextProviders.Register(BuiltInPlugin.PluginId, builder.ContextProviders, declared);
+            _registries.Tools.Register(BuiltInPlugin.PluginId, builder.Tools, declared);
+            _registries.Resources.Register(BuiltInPlugin.PluginId, builder.Resources, declared);
+
+            lock (_gate)
+            {
+                _plugins[BuiltInPlugin.PluginId] = entry;
+            }
+
+            _logger.Log(
+                AioLogLevel.Info,
+                $"Activated built-in plugin {BuiltInPlugin.PluginId} {manifest.Version} " +
+                $"({builder.Capabilities.Count} capabilities, {builder.Skills.Count} skills, {builder.Categories.Count} categories).",
+                pluginId: BuiltInPlugin.PluginId);
+        }
+
+        /// <summary>
         /// Discovers, validates, orders and loads all eligible plugin extensions.
         /// </summary>
         /// <param name="cancellationToken">A token that cancels loading between plugins and during lifecycle calls.</param>
@@ -374,6 +447,11 @@ namespace AIO.Core.Plugins
 
             // Mark as loaded early to prevent concurrent or repeated load passes.
             _loaded = true;
+
+            // The built-in core plugin is part of the host and always active, independent of
+            // auto-load settings or installed extensions.
+            LoadBuiltInPlugin();
+
             var discovery = DiscoverForLoad();
 
             // Record manifest and duplicate issues from discovery as diagnostics.
@@ -383,6 +461,23 @@ namespace AIO.Core.Plugins
             }
 
             var extensions = discovery.Extensions;
+
+            // The built-in plugin id is reserved by the host; ignore any colliding extension.
+            for (var i = extensions.Count - 1; i >= 0; i--)
+            {
+                var extension = extensions[i];
+                if (!BuiltInPlugin.IsBuiltInPluginId(extension.Manifest.Id))
+                {
+                    continue;
+                }
+
+                extensions.RemoveAt(i);
+                AddDiagnostic(new AioDiagnostic(
+                    "warning",
+                    "plugin_id_reserved",
+                    $"Plugin '{extension.Manifest.Id}' at '{extension.ManifestPath}' uses a reserved built-in plugin id and was skipped.",
+                    extension.Manifest.Id));
+            }
 
             // Create a state entry for every discovered extension and parse declared permissions.
             foreach (var extension in extensions)
@@ -404,6 +499,11 @@ namespace AIO.Core.Plugins
             {
                 foreach (var plugin in Plugins)
                 {
+                    if (BuiltInPlugin.IsBuiltInPluginId(plugin.Manifest.Id))
+                    {
+                        continue;
+                    }
+
                     MarkSkipped(plugin, "Plugin loading is disabled by runtime configuration.");
                 }
 
@@ -439,6 +539,12 @@ namespace AIO.Core.Plugins
                 // Project-level enablement selects the exact set, expanding required dependencies.
                 foreach (var requested in projectEnabled)
                 {
+                    if (BuiltInPlugin.IsBuiltInPluginId(requested))
+                    {
+                        // The built-in plugin is always active and cannot be selected/loaded from disk.
+                        continue;
+                    }
+
                     if (!byId.ContainsKey(requested))
                     {
                         AddDiagnostic(new AioDiagnostic(
@@ -468,7 +574,7 @@ namespace AIO.Core.Plugins
             foreach (var plugin in Plugins)
             {
                 var id = plugin.Manifest.Id;
-                if (targets.Contains(id))
+                if (BuiltInPlugin.IsBuiltInPluginId(id) || targets.Contains(id))
                 {
                     continue;
                 }
@@ -631,6 +737,22 @@ namespace AIO.Core.Plugins
                 foreach (var dependency in plugin.Manifest.Dependencies)
                 {
                     var dependencyId = dependency.Id;
+
+                    // Built-in host plugins are always loaded and satisfy dependency declarations.
+                    if (BuiltInPlugin.IsBuiltInPluginId(dependencyId))
+                    {
+                        var builtInVersion = _plugins[dependencyId].Manifest.Version;
+                        if (!dependency.Optional && !VersionSatisfies(dependency.Version, builtInVersion))
+                        {
+                            MarkFailed(plugin, "dependency_version",
+                                $"Dependency '{dependencyId}' version {builtInVersion} does not satisfy '{dependency.Version}'.");
+                            state[id] = 3;
+                            stack.RemoveAt(stack.Count - 1);
+                            return false;
+                        }
+
+                        continue;
+                    }
 
                     // Missing dependency: optional ones are skipped, required ones fail the plugin.
                     if (!byId.ContainsKey(dependencyId))

@@ -303,7 +303,8 @@ namespace AIO.Core.Workflow
                     ["checkInRecordedForCurrentStage"] = _checkInForCurrentStage,
                     ["checkIns"] = checkIns,
                     ["missingRequirements"] = ToJsonArray(missing),
-                    ["canAdvance"] = missing.Count == 0
+                    ["canAdvance"] = missing.Count == 0,
+                    ["knowledgeGuidance"] = BuildKnowledgeGuidance()
                 };
             }
         }
@@ -325,10 +326,28 @@ namespace AIO.Core.Workflow
                     ["skillsDiscovered"] = _skillsDiscovered,
                     ["checkInRecordedForCurrentStage"] = _checkInForCurrentStage,
                     ["canAdvance"] = missing.Count == 0,
-                    ["missingRequirements"] = ToJsonArray(missing)
+                    ["missingRequirements"] = ToJsonArray(missing),
+                    ["knowledgeReminder"] =
+                        "After this stage, check related skills and guides (aio.guide.explain, search_skills/load_skill) " +
+                        "that could help the next stage before asking the user; when asking, present concrete options."
                 };
             }
         }
+
+        private static JsonObject BuildKnowledgeGuidance() => new()
+        {
+            ["plentyOfKnowledge"] =
+                "AIO MCP ships extensive built-in knowledge via the aio.core plugin. Pull from it before asking the user.",
+            ["beforeAskingUser"] =
+                "Call aio.guide.explain for any AIO MCP how-to, use search_skills/load_skill for related specialist " +
+                "skills (check by category, capability, file_type or query), and inspect get_project_context.",
+            ["afterEachStage"] =
+                "After each stage (research, plan, implement, validate, deliver), reassess which related skills and " +
+                "guide topics could help the next stage; load more when requirements emerge.",
+            ["whenAskingUser"] =
+                "Only ask the user when knowledge, skills and project context cannot resolve the point; when you ask, " +
+                "present concrete options with trade-offs and a recommended default."
+        };
 
         private void ApplyStackEvidenceLocked(JsonObject? stack)
         {
